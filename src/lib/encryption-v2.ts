@@ -1,7 +1,7 @@
 // src/lib/encryption-v2.ts
 // AES-256-GCM encryption for Linear API tokens. Version prefix "v2:" lets
-// decryptToken in src/lib/encryption.ts fall back to the legacy CryptoJS
-// (v1) path for rows written before this module existed.
+// decryptToken in src/lib/encryption.ts fall back to the legacy v1
+// reader for rows written before this module existed.
 
 const VERSION_PREFIX = 'v2:'
 

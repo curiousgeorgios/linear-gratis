@@ -1,10 +1,10 @@
 // src/lib/encryption.ts
 // Dispatches encryption/decryption by version prefix.
-// New writes always use v2 (AES-GCM). Reads transparently handle v1 (CryptoJS)
+// New writes always use v2 (AES-GCM). Reads transparently handle v1 (crypto-js)
 // and v2 so existing rows keep working until they're rotated to v2 on first
 // authenticated decrypt via decryptAndRotateTokenIfNeeded (see Batch F notes).
 
-import CryptoJS from 'crypto-js'
+import { decryptTokenV1 } from './encryption-v1'
 import { encryptTokenV2, decryptTokenV2, isV2Ciphertext } from './encryption-v2'
 
 function getLegacyKey(): string {
@@ -24,8 +24,7 @@ export async function decryptToken(ciphertext: string): Promise<string> {
     return decryptTokenV2(ciphertext)
   }
   try {
-    const bytes = CryptoJS.AES.decrypt(ciphertext, getLegacyKey())
-    const plaintext = bytes.toString(CryptoJS.enc.Utf8)
+    const plaintext = decryptTokenV1(ciphertext, getLegacyKey())
     if (!plaintext) {
       throw new Error('Decryption produced empty result')
     }
