@@ -4,13 +4,14 @@ import { NextRequest } from 'next/server';
 import { createWebhookSignature } from '../src/lib/webhook-signature';
 import { clientQuestions } from '../src/lib/showcase-client-questions';
 import { CYCLE_ID, ASSIGNEE_ID, TEAM_ID, integrationConfig } from './helpers/review-integration';
+import { issueCreationStubs } from './helpers/issue-creation-stubs';
 
 let view: { team_id: string; expires_at: string | null } | null = { team_id: TEAM_ID, expires_at: null };
 let token: string | null = 'test-token';
 const { mock } = require('bun:test') as { mock: { module: (path: string, factory: () => Record<string, unknown>) => void } };
 const query = { select: () => query, eq: () => query, single: async () => ({ data: view }) };
 mock.module('@/lib/supabase', () => ({ supabaseAdmin: { from: () => query } }));
-mock.module('@/lib/public-view-issue-creation', () => ({ resolveLinearTokenForPublicView: async () => token }));
+mock.module('@/lib/public-view-issue-creation', () => ({ ...issueCreationStubs, resolveLinearTokenForPublicView: async () => token }));
 
 const { POST } = await import('../src/app/api/public-view/[slug]/showcase-answer/route');
 const originalFetch = globalThis.fetch;

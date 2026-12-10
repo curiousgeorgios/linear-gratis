@@ -10,7 +10,7 @@ import {
   resolveLinearTokenForPublicView,
 } from '@/lib/public-view-issue-creation';
 import { verifyWebhookSignature } from '@/lib/webhook-signature';
-import { defuseUploadLinksDeep } from '@/lib/public-file-links';
+import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_FEEDBACK_ATTACHMENT_FILES = 3;
 const MAX_BASE64_ATTACHMENT_LENGTH = Math.ceil((MAX_FORM_ATTACHMENT_SIZE_BYTES * 4) / 3) + 4;
@@ -354,7 +354,7 @@ function normaliseFeedbackItems(payload: FeedbackPayload): FeedbackItem[] {
 function parseFeedbackPayload(rawBody: string): ParsedFeedbackPayloadResult {
   try {
     const json = JSON.parse(rawBody) as unknown;
-    const parsed = feedbackPayloadSchema.safeParse(defuseUploadLinksDeep(json));
+    const parsed = feedbackPayloadSchema.safeParse(json);
     if (!parsed.success) {
       return {
         ok: false,
@@ -470,7 +470,8 @@ function buildIssueDescription(
     `## Raw Payload\n\n${fenced(compactJson(redactAttachmentData(payload), 30_000), 'json')}`,
   ].filter((value): value is string => Boolean(value));
 
-  return truncate(sections.join('\n\n'), MAX_DESCRIPTION_LENGTH);
+  // Filtered as one string because payload keys, not just values, end up in it.
+  return truncate(defuseUploadLinks(sections.join('\n\n')), MAX_DESCRIPTION_LENGTH);
 }
 
 function decodeBase64Attachment(attachment: FeedbackAttachment): File | null {
@@ -512,7 +513,7 @@ async function uploadSingleFeedbackAttachment(
   return {
     ok: true,
     attachment: {
-      fileName: buildAttachmentDisplayName(attachment, options),
+      fileName: defuseUploadLinks(buildAttachmentDisplayName(attachment, options)),
       assetUrl: uploadResult.assetUrl,
     },
   };

@@ -58,16 +58,6 @@ export function defuseUploadLinks(text: string): string {
   return decoded.replace(/uploads\.linear\.app/gi, 'uploads.linear[.]app')
 }
 
-/** Applies defuseUploadLinks to every string in a payload except file contents. */
-export function defuseUploadLinksDeep<T>(value: T): T {
-  if (typeof value === 'string') return defuseUploadLinks(value) as T
-  if (Array.isArray(value)) return value.map((item) => defuseUploadLinksDeep(item)) as T
-  if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, key === 'dataBase64' ? item : defuseUploadLinksDeep(item)]),
-  ) as T
-}
-
 export function signPublicFileLinks(markdown: string, view: { id: string; slug: string }): string {
   return markdown.replace(UPLOAD_DESTINATION_PATTERN, (_match, opening: string, path: string) => {
     const query = `path=${encodeURIComponent(path)}&sig=${signPath(view.id, path)}`

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextRequest, NextResponse } from 'next/server'
+import { issueCreationStubs } from './helpers/issue-creation-stubs'
 
 const { mock } = require('bun:test') as { mock: { module: (path: string, factory: () => Record<string, unknown>) => void } }
 
@@ -29,7 +30,7 @@ const query = {
   single: async () => ({ data: view }),
 }
 mock.module('@/lib/supabase', () => ({ supabaseAdmin: { from: () => query } }))
-mock.module('@/lib/public-view-issue-creation', () => ({ resolveLinearTokenForPublicView: async () => 'test-token' }))
+mock.module('@/lib/public-view-issue-creation', () => ({ ...issueCreationStubs, resolveLinearTokenForPublicView: async () => 'test-token' }))
 mock.module('@/lib/linear-connection', () => ({
   getTokenForConnection: async () => 'test-token',
   getActiveConnectionIdForOrg: async () => 'connection-1',

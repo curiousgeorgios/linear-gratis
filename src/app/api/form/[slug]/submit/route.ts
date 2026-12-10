@@ -14,7 +14,7 @@ import {
   type LinearCreatedIssue,
 } from '@/lib/public-view-issue-creation'
 import { publicFormSchema as submitSchema, type PublicFormValues as SubmitValues } from '@/lib/public-form-schema'
-import { defuseUploadLinks, defuseUploadLinksDeep } from '@/lib/public-file-links'
+import { defuseUploadLinks } from '@/lib/public-file-links'
 
 type ParsedSubmitPayload = {
   values: SubmitValues
@@ -321,7 +321,14 @@ export async function POST(
         { status: 400 }
       )
     }
-    const values = defuseUploadLinksDeep(parsed.data)
+    const values = {
+      ...parsed.data,
+      customerName: defuseUploadLinks(parsed.data.customerName),
+      externalId: parsed.data.externalId && defuseUploadLinks(parsed.data.externalId),
+      issueTitle: defuseUploadLinks(parsed.data.issueTitle),
+      issueBody: defuseUploadLinks(parsed.data.issueBody),
+      attachmentUrl: parsed.data.attachmentUrl && defuseUploadLinks(parsed.data.attachmentUrl),
+    }
     if (payload.attachmentFiles.length > MAX_FORM_ATTACHMENT_FILES) {
       return NextResponse.json(
         { success: false, error: `You can attach up to ${MAX_FORM_ATTACHMENT_FILES} files` },

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import { NextRequest } from 'next/server';
 import { createWebhookSignature } from '../src/lib/webhook-signature';
 import { CYCLE_ID, ASSIGNEE_ID, TEAM_ID, integrationConfig } from './helpers/review-integration';
+import { issueCreationStubs } from './helpers/issue-creation-stubs';
 
 let view: { team_id: string; expires_at: string | null } | null = { team_id: TEAM_ID, expires_at: null };
 let token: string | null = 'test-token';
@@ -13,7 +14,7 @@ const query = {
   single: async () => ({ data: view }),
 };
 mock.module('@/lib/supabase', () => ({ supabaseAdmin: { from: () => query } }));
-mock.module('@/lib/public-view-issue-creation', () => ({ resolveLinearTokenForPublicView: async () => token }));
+mock.module('@/lib/public-view-issue-creation', () => ({ ...issueCreationStubs, resolveLinearTokenForPublicView: async () => token }));
 
 const { POST } = await import('../src/app/api/public-view/[slug]/showcase-review/route');
 const originalFetch = globalThis.fetch;
