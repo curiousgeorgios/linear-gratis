@@ -6,6 +6,7 @@ import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { clientQuestions } from '@/lib/showcase-client-questions';
 import { resolveReviewIntegration, isEligibleReviewIssue } from '@/lib/showcase-review-policy';
 import { linearRequest } from '@/lib/linear-request';
+import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 const answerSchema = z.object({
@@ -71,9 +72,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const nextState = issue.team.states.nodes.find((state) => state.name === workflow.toState);
     if (!nextState) return NextResponse.json({ error: `Linear status ${workflow.toState} is unavailable.` }, { status: 503 });
     const body = [
-      `**Client answers** from ${parsed.data.respondent.name}`,
+      `**Client answers** from ${defuseUploadLinks(parsed.data.respondent.name)}`,
       ...parsed.data.answers.map(({ question, answer }, index) =>
-        `**${index + 1}. ${question}**\n\n${answer}`),
+        `**${index + 1}. ${question}**\n\n${defuseUploadLinks(answer)}`),
     ].join('\n\n');
     const commentResult = await linearRequest<{ commentCreate: { success: boolean } }>(token,
       `mutation ShowcaseAnswerComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`,

@@ -40,19 +40,32 @@ describe('API route contracts', () => {
         'checkRateLimit',
         'getClientIp',
         'MAX_FORM_SUBMIT_BODY_BYTES',
+        'defuseUploadLinks',
+      ],
+      'src/app/api/public-view/[slug]/showcase-answer/route.ts': [
+        'defuseUploadLinks',
+      ],
+      'src/app/api/public-view/[slug]/showcase-review/route.ts': [
+        'defuseUploadLinks',
       ],
       'src/app/api/public-view/[slug]/create-issue/route.ts': [
+        'defuseUploadLinks',
         'authorisePublicView',
         'checkRateLimit',
         'getClientIp',
       ],
       'src/app/api/public-view/[slug]/feedback/route.ts': [
         'verifyWebhookSignature',
+        'defuseUploadLinks',
         'checkRateLimit',
         'getClientIp',
       ],
       'src/app/api/public-view/[slug]/issue/[issueId]/route.ts': [
         'authorisePublicView',
+      ],
+      'src/app/api/public-view/[slug]/file/route.ts': [
+        'authorisePublicView',
+        'verifyPublicFileLink',
       ],
       'src/app/api/roadmap/[slug]/comments/route.ts': [
         'authoriseRoadmap',

@@ -13,6 +13,7 @@ import {
   resolveLinearTokenForPublicView,
 } from '@/lib/public-view-issue-creation';
 import * as z from 'zod';
+import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_ISSUE_CREATE_BODY_BYTES =
   MAX_FORM_ATTACHMENT_FILES * MAX_FORM_ATTACHMENT_SIZE_BYTES + 512 * 1024;
@@ -160,14 +161,17 @@ export async function POST(
         );
       }
       uploadedAttachments.push({
-        fileName: attachmentFile.name,
+        fileName: defuseUploadLinks(attachmentFile.name),
         assetUrl: uploadResult.assetUrl,
       });
     }
 
     const result = await createIssueForPublicView(linearToken, viewData, {
       title: issueData.title,
-      description: appendAttachmentMarkdown(issueData.description, uploadedAttachments),
+      description: appendAttachmentMarkdown(
+        issueData.description && defuseUploadLinks(issueData.description),
+        uploadedAttachments,
+      ),
       labelIds: issueData.labelIds,
     });
 

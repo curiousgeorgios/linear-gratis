@@ -88,6 +88,12 @@ function findIssueIdentifier(text: string, href?: string): string | null {
   return hrefMatch ? hrefMatch[0].toUpperCase() : null
 }
 
+const UPLOADED_FILE_HREF_PATTERN = /^(https:\/\/uploads\.linear\.app\/|\/api\/public-view\/[^/]+\/file\?)/
+
+function isUploadedFileHref(href?: string) {
+  return UPLOADED_FILE_HREF_PATTERN.test(href ?? '')
+}
+
 function isGeneratedIssueReferenceHref(href?: string) {
   return href?.startsWith(GENERATED_ISSUE_REFERENCE_PREFIX) ?? false
 }
@@ -176,7 +182,11 @@ export function LinearMarkdown({
             />
           ),
           a: ({ children, href, ...props }) => {
-            const identifier = findIssueIdentifier(getNodeText(children), href)
+            // Uploaded files keep their filename: their URLs and names often
+            // contain text that looks like an issue identifier.
+            const identifier = isUploadedFileHref(href)
+              ? null
+              : findIssueIdentifier(getNodeText(children), href)
             if (identifier) {
               return (
                 <IssueReferenceLink

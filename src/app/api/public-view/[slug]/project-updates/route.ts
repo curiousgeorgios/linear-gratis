@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation'
 import { authorisePublicView } from '@/lib/public-view-auth'
+import { signPublicFileLinks } from '@/lib/public-file-links'
 
 interface RouteContext {
   params: Promise<{
@@ -155,7 +156,13 @@ export async function GET(
     return NextResponse.json({
       success: true,
       project: result.data.project,
-      updates: result.data.project.projectUpdates.nodes
+      updates: result.data.project.projectUpdates.nodes.map((update) => ({
+        ...update,
+        body: signPublicFileLinks(update.body, view),
+        diffMarkdown: update.diffMarkdown && !update.isDiffHidden
+          ? signPublicFileLinks(update.diffMarkdown, view)
+          : undefined,
+      }))
     })
 
   } catch (error) {
