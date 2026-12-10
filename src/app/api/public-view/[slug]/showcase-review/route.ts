@@ -5,6 +5,7 @@ import { resolveLinearTokenForPublicView } from '@/lib/public-view-issue-creatio
 import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { resolveReviewIntegration, isEligibleReviewIssue, configuredReviewIssue, hasCurrentReviewScope } from '@/lib/showcase-review-policy';
 import { linearRequest } from '@/lib/linear-request';
+import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }[parsed.data.action];
     const confirmed = configuredReviewIssue(issue, policy);
     const releaseNote = confirmed && parsed.data.release ? `\n\nReviewed scope: ${confirmed.release.scope}\n\nRelease: ${parsed.data.release.commit} (${parsed.data.release.version}); source items: ${confirmed.release.sourceItems.join(", ")}.` : "";
-    const body = `**Showcase review: ${verb}** by ${parsed.data.reviewer.name}.${parsed.data.comment ? `\n\n${parsed.data.comment}` : ''}${releaseNote}`;
+    const body = `**Showcase review: ${verb}** by ${defuseUploadLinks(parsed.data.reviewer.name)}.${parsed.data.comment ? `\n\n${defuseUploadLinks(parsed.data.comment)}` : ''}${releaseNote}`;
     const commentResult = await linearRequest<{ commentCreate: { success: boolean } }>(token,
       `mutation ShowcaseReviewComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`,
       { input: { issueId: issue.id, body } });

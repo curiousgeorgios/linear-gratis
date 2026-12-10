@@ -10,6 +10,7 @@ import {
   resolveLinearTokenForPublicView,
 } from '@/lib/public-view-issue-creation';
 import { verifyWebhookSignature } from '@/lib/webhook-signature';
+import { defuseUploadLinksDeep } from '@/lib/public-file-links';
 
 const MAX_FEEDBACK_ATTACHMENT_FILES = 3;
 const MAX_BASE64_ATTACHMENT_LENGTH = Math.ceil((MAX_FORM_ATTACHMENT_SIZE_BYTES * 4) / 3) + 4;
@@ -353,7 +354,7 @@ function normaliseFeedbackItems(payload: FeedbackPayload): FeedbackItem[] {
 function parseFeedbackPayload(rawBody: string): ParsedFeedbackPayloadResult {
   try {
     const json = JSON.parse(rawBody) as unknown;
-    const parsed = feedbackPayloadSchema.safeParse(json);
+    const parsed = feedbackPayloadSchema.safeParse(defuseUploadLinksDeep(json));
     if (!parsed.success) {
       return {
         ok: false,

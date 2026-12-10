@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { signPublicFileLinks } from '@/lib/public-file-links';
 import { authorisePublicView } from '@/lib/public-view-auth';
 import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
 import { getActiveConnectionIdForOrg, getTokenForConnection } from '@/lib/linear-connection';
@@ -568,7 +569,9 @@ export async function GET(
       id: issue.id,
       identifier: issue.identifier,
       title: issue.title,
-      description: descriptionsVisible ? issue.description : undefined,
+      description: descriptionsVisible && issue.description
+        ? signPublicFileLinks(issue.description, viewData)
+        : undefined,
       priority: prioritiesVisible ? issue.priority : 0,
       priorityLabel: prioritiesVisible ? issue.priorityLabel : 'No priority',
       estimate: prioritiesVisible ? issue.estimate : undefined,
@@ -578,7 +581,10 @@ export async function GET(
       labels: labelsVisible ? issue.labels.nodes : [],
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
-      comments,
+      comments: comments.map((comment) => ({
+        ...comment,
+        body: signPublicFileLinks(comment.body, viewData),
+      })),
       history: (issue.history?.nodes ?? []).map((h) => ({
         id: h.id,
         createdAt: h.createdAt,

@@ -54,13 +54,14 @@ describe('signed showcase review endpoint', () => {
       if (body.query.includes('mutation ShowcaseReviewComment')) {
         assert.match(JSON.stringify(body.variables), /Showcase review: Accepted.*by Alex\./);
         assert.doesNotMatch(JSON.stringify(body.variables), /alex@example\.test/);
+        assert.doesNotMatch(JSON.stringify(body.variables), /uploads\.linear\.app/);
         return Response.json({ data: { commentCreate: { success: true } } });
       }
       assert.equal(body.variables.stateId, 'done-id');
       return Response.json({ data: { issueUpdate: { success: true, issue: { state: { name: 'Done' } } } } });
     }) as typeof fetch;
     try {
-      const response = await POST(request('accept'), { params: Promise.resolve({ slug: 'demo' }) });
+      const response = await POST(request('accept', '![x](https://uploads.linear.app/a/b)'), { params: Promise.resolve({ slug: 'demo' }) });
       assert.equal(response.status, 200);
       const result = await response.json() as { success: boolean; state: string };
       assert.equal(result.success, true);
