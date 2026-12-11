@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import CryptoJS from 'crypto-js'
 import {
   createPasswordAccessToken,
   verifyPasswordAccessToken,
@@ -26,6 +25,15 @@ import {
 
 const TEST_ACCESS_SECRET = 'test-only-access-cookie-secret-with-adequate-entropy'
 const TEST_ENCRYPTION_SECRET = 'test-only-token-encryption-secret-with-adequate-entropy'
+// v1 ciphertexts produced by crypto-js 4.2.0, which wrote the tokens still in
+// the database. Frozen here so the reader stays compatible without the library.
+const LEGACY = {
+  token: 'U2FsdGVkX1/4iO8Mg00QYqQSMrW8pZ8wfSDnX4l25uqeZQdwLc747H5r+QZQNKb0',
+  block: 'U2FsdGVkX18F+gAys6nNaBcTH4a3iVnDFCN2wvuW1MZECypnjZUE1LXFyX/kbPCH',
+  unicode: 'U2FsdGVkX1++jpafaHIUomRmS0+jBJGL6rTs3BNYSizHq7bbVNR33/b+xWXB1J7fjJp+8SZ+0OvIVPIye+pUnA==',
+  long: 'U2FsdGVkX1+sxCxnW5IZzBTo2k6bmkT3fVmqncFfF4zgnafk+QGyfDJhfhnDSJM4QPmZHTs740r23wJCwrocEces3AuD5VrdL3PCKfEl8WDnniMJFCLf5puURoOm5VVyCTiCbz6lhMAL9J+z8T2bDIX8IXd6hUK2ElvMrgkXvHw=',
+  empty: 'U2FsdGVkX19eZSI4kLM3/XiGS1IJCvXen5+JnWNhVtg=',
+}
 let previousAccessSecret: string | undefined
 let previousEncryptionSecret: string | undefined
 
@@ -117,24 +125,44 @@ describe('token encryption', () => {
   })
 
   test('keeps legacy ciphertext readable for lazy migration', async () => {
-    const legacy = CryptoJS.AES.encrypt('legacy-linear-token', TEST_ENCRYPTION_SECRET).toString()
-
-    assert.equal(isLegacyCiphertext(legacy), true)
-    assert.equal(await decryptToken(legacy), 'legacy-linear-token')
+    assert.equal(isLegacyCiphertext(LEGACY.token), true)
+    assert.equal(await decryptToken(LEGACY.token), 'legacy-linear-token')
+    assert.equal(await decryptToken(LEGACY.block), 'exactly-16-bytes')
   })
 
-  test('rejects empty legacy plaintext and a missing legacy key', async () => {
-    const empty = CryptoJS.AES.encrypt('', TEST_ENCRYPTION_SECRET).toString()
-    await assert.rejects(() => decryptToken(empty), /Failed to decrypt token/)
-
-    const legacy = CryptoJS.AES.encrypt('legacy-linear-token', TEST_ENCRYPTION_SECRET).toString()
+  test('reads legacy ciphertext written with other keys and text', async () => {
     const key = process.env.ENCRYPTION_KEY
     try {
-      delete process.env.ENCRYPTION_KEY
-      await assert.rejects(() => decryptToken(legacy), /Failed to decrypt token/)
+      process.env.ENCRYPTION_KEY = 'p\u00e4ssphrase-\u{1f511}'
+      assert.equal(await decryptToken(LEGACY.unicode), 'Unicode token: caf\u00e9 \u2615 \u65e5\u672c\u8a9e')
+      process.env.ENCRYPTION_KEY = 'k'
+      assert.equal(await decryptToken(LEGACY.long), 'x'.repeat(100))
     } finally {
-      if (key === undefined) delete process.env.ENCRYPTION_KEY
-      else process.env.ENCRYPTION_KEY = key
+      process.env.ENCRYPTION_KEY = key
+    }
+  })
+
+  test('rejects damaged, empty or unreadable legacy ciphertext', async () => {
+    const bytes = Buffer.from(LEGACY.token, 'base64')
+    for (const damaged of [
+      LEGACY.empty,
+      'not-a-ciphertext',
+      '',
+      bytes.subarray(0, 16).toString('base64'),
+      bytes.subarray(0, bytes.length - 1).toString('base64'),
+      Buffer.concat([Buffer.from('Unsalted'), bytes.subarray(8)]).toString('base64'),
+    ]) {
+      await assert.rejects(() => decryptToken(damaged), /Failed to decrypt token/, damaged)
+    }
+
+    const key = process.env.ENCRYPTION_KEY
+    try {
+      process.env.ENCRYPTION_KEY = 'some-other-key'
+      await assert.rejects(() => decryptToken(LEGACY.token), /Failed to decrypt token/)
+      delete process.env.ENCRYPTION_KEY
+      await assert.rejects(() => decryptToken(LEGACY.token), /Failed to decrypt token/)
+    } finally {
+      process.env.ENCRYPTION_KEY = key
     }
   })
 })
