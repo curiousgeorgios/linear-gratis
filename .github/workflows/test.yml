@@ -72,6 +72,10 @@ jobs:
         with:
           version: 3.6.0
 
+      # Linux may give these ports to an outgoing connection before Supabase starts.
+      - name: Reserve the local database ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       - name: Build disposable local database
         run: |
           supabase db start
