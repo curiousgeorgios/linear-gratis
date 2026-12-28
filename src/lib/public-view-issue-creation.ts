@@ -1,11 +1,9 @@
 import type { PublicView } from '@/lib/supabase';
-import { supabaseAdmin } from '@/lib/supabase';
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
-import { getActiveConnectionIdForOrg, getTokenForConnection } from '@/lib/linear-connection';
+import { resolveLinearToken } from '@/lib/linear-connection';
+import { linearFetch } from '@/lib/linear-endpoint';
 
 export { appendAttachmentMarkdown } from '@/lib/attachment-markdown';
 
-const LINEAR_API_URL = 'https://api.linear.app/graphql';
 
 type PublicViewIssueCreationView = Pick<
   PublicView,
@@ -18,6 +16,8 @@ type PublicViewIssueCreationView = Pick<
   | 'linear_project_id'
   | 'linear_team_id'
   | 'allowed_label_ids'
+  | 'review_issues_after'
+  | 'published_label_id'
 >;
 
 interface WorkflowState {
@@ -83,6 +83,8 @@ export type PublicViewIssueCreateInput = {
   description?: string;
   labelIds?: string[];
   templateId?: string;
+  // Lets a repeated delivery return the first issue, where the service supports it.
+  idempotencyKey?: string;
 };
 
 export type LinearIssueCreationSource = {
@@ -130,39 +132,7 @@ export type PublicViewIssueCreateResult =
 export async function resolveLinearTokenForPublicView(
   view: PublicViewIssueCreationView,
 ): Promise<string | null> {
-  if (view.linear_connection_id) {
-    return getTokenForConnection(view.linear_connection_id);
-  }
-
-  if (view.organisation_id) {
-    const connectionId = await getActiveConnectionIdForOrg(supabaseAdmin, view.organisation_id);
-    if (connectionId) {
-      await supabaseAdmin
-        .from('public_views')
-        .update({ linear_connection_id: connectionId })
-        .eq('id', view.id)
-        .is('linear_connection_id', null);
-
-      return getTokenForConnection(connectionId);
-    }
-  }
-
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', view.user_id)
-    .single();
-
-  if (!profile?.linear_api_token) return null;
-
-  try {
-    return await decryptAndRotateTokenIfNeeded(profile.linear_api_token, {
-      userId: view.user_id,
-      admin: supabaseAdmin,
-    });
-  } catch {
-    return null;
-  }
+  return resolveLinearToken(view, 'public_views');
 }
 
 async function fetchLinearGraphQL<TData>(
@@ -170,14 +140,7 @@ async function fetchLinearGraphQL<TData>(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<{ errors?: unknown[]; data?: TData }> {
-  const response = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': apiToken.trim(),
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  const response = await linearFetch(apiToken, { query, variables });
 
   return response.json() as Promise<{ errors?: unknown[]; data?: TData }>;
 }
@@ -341,6 +304,7 @@ function pickTeamForIssueCreation(
 async function createLinearIssue(
   apiToken: string,
   input: LinearIssueInput,
+  idempotencyKey?: string,
 ) {
   const mutation = `
     mutation IssueCreate($input: IssueCreateInput!) {
@@ -394,14 +358,7 @@ async function createLinearIssue(
     },
   };
 
-  const response = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': apiToken.trim(),
-    },
-    body: JSON.stringify({ query: mutation, variables }),
-  });
+  const response = await linearFetch(apiToken, { query: mutation, variables }, { idempotencyKey });
 
   return response.json() as Promise<{
     errors?: unknown[];
@@ -485,7 +442,7 @@ export async function createIssueForLinearSource(
     teamId: teamMetadata.id,
     labelIds: finalLabelIds,
     ...(issue.templateId ? { templateId: issue.templateId } : {}),
-  });
+  }, issue.idempotencyKey);
 
   if (result.errors) {
     console.error('Linear API errors:', result.errors);
@@ -509,13 +466,16 @@ export async function createIssueForPublicView(
   view: PublicViewIssueCreationView,
   issue: PublicViewIssueCreateInput,
 ): Promise<PublicViewIssueCreateResult> {
+  // Only the owner publishes an issue. Neither the visitor nor the view's own labels may do it.
+  const mayAdd = (labelId: string) => !view.review_issues_after || labelId !== view.published_label_id;
+
   return createIssueForLinearSource(
     apiToken,
     {
       teamId: view.linear_team_id || view.team_id,
       projectId: view.linear_project_id || view.project_id,
-      allowedLabelIds: view.allowed_label_ids ?? [],
+      allowedLabelIds: (view.allowed_label_ids ?? []).filter(mayAdd),
     },
-    issue,
+    { ...issue, labelIds: issue.labelIds?.filter(mayAdd) },
   );
 }

@@ -1,8 +1,23 @@
+import { hidePerson, hidePersonalText, type PersonalDetails } from '@/lib/personal-details'
 import type { LinearIssue, RoadmapIssue } from '@/lib/linear'
 import type { PublicView, Roadmap } from '@/lib/supabase'
 
-export function redactPublicViewIssue(issue: LinearIssue, view: PublicView): LinearIssue {
+export function redactPublicViewIssue(
+  source: LinearIssue,
+  view: PublicView,
+  details: PersonalDetails | null = null,
+): LinearIssue {
   const showPriorities = view.show_priorities !== false
+  const issue = details
+    ? {
+        ...source,
+        title: hidePersonalText(source.title, details),
+        description: source.description && hidePersonalText(source.description, details),
+        assignee: hidePerson(source.assignee),
+        // Linear puts the title in the address.
+        url: '',
+      }
+    : source
 
   return {
     ...issue,

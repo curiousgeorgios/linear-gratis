@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { supabaseAdmin, type PublicView } from '@/lib/supabase';
@@ -6,6 +7,7 @@ import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { clientQuestions } from '@/lib/showcase-client-questions';
 import { resolveReviewIntegration, isEligibleReviewIssue } from '@/lib/showcase-review-policy';
 import { linearRequest } from '@/lib/linear-request';
+import { hidePersonalText, loadPersonalDetails } from '@/lib/personal-details';
 import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_AGE_MS = 5 * 60 * 1000;
@@ -48,6 +50,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const token = await resolveLinearTokenForPublicView(view as PublicView);
   if (!token) return NextResponse.json({ error: 'Linear connection is unavailable.' }, { status: 503 });
 
+  // The same signed delivery, sent twice, must not leave two comments.
+  const delivery = createHash('sha256').update(raw).digest('hex');
   try {
     const issueResult = await linearRequest<{ issue: {
       id: string; identifier: string; description: string | null;
@@ -64,7 +68,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (issue.state.name !== workflow.fromState) {
       return NextResponse.json({ error: `This issue is ${issue.state.name}; it is no longer waiting for client answers.`, state: issue.state.name }, { status: 409 });
     }
-    const currentQuestions = clientQuestions(issue.description, workflow.questionHeading);
+    // Clients answer the questions as this view shows them, which may have names hidden.
+    const details = await loadPersonalDetails(token, view as PublicView, { texts: [issue.description] });
+    const currentQuestions = clientQuestions(
+      details && issue.description ? hidePersonalText(issue.description, details) : issue.description,
+      workflow.questionHeading,
+    );
     if (!currentQuestions.length || currentQuestions.length !== parsed.data.answers.length ||
       currentQuestions.some((question, index) => question !== parsed.data.answers[index].question)) {
       return NextResponse.json({ error: 'The questions changed in Linear. Refresh this page before answering.' }, { status: 409 });
@@ -78,12 +87,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     ].join('\n\n');
     const commentResult = await linearRequest<{ commentCreate: { success: boolean } }>(token,
       `mutation ShowcaseAnswerComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`,
-      { input: { issueId: issue.id, body } });
+      { input: { issueId: issue.id, body } }, `${delivery}-comment`);
     if (!commentResult.commentCreate.success) throw new Error('Linear did not save the client answers');
     const updateResult = await linearRequest<{ issueUpdate: { success: boolean; issue: { state: { name: string } } | null } }>(token,
       `mutation ShowcaseAnswerState($id: String!, $stateId: String!) {
         issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { name } } }
-      }`, { id: issue.id, stateId: nextState.id });
+      }`, { id: issue.id, stateId: nextState.id }, `${delivery}-state`);
     if (!updateResult.issueUpdate.success || updateResult.issueUpdate.issue?.state.name !== workflow.toState) {
       return NextResponse.json({ error: 'Answers were saved in Linear, but the status did not change. Check the issue before retrying.' }, { status: 502 });
     }

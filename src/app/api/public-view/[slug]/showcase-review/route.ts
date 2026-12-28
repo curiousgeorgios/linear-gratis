@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { supabaseAdmin, type PublicView } from '@/lib/supabase';
@@ -50,6 +51,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const token = await resolveLinearTokenForPublicView(view as PublicView);
   if (!token) return NextResponse.json({ error: 'Linear connection is unavailable.' }, { status: 503 });
 
+  // The same signed delivery, sent twice, must not leave two comments.
+  const delivery = createHash('sha256').update(raw).digest('hex');
   try {
     const issueResult = await linearRequest<{ issue: {
       id: string; identifier: string; description: string | null;
@@ -83,12 +86,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const body = `**Showcase review: ${verb}** by ${defuseUploadLinks(parsed.data.reviewer.name)}.${parsed.data.comment ? `\n\n${defuseUploadLinks(parsed.data.comment)}` : ''}${releaseNote}`;
     const commentResult = await linearRequest<{ commentCreate: { success: boolean } }>(token,
       `mutation ShowcaseReviewComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`,
-      { input: { issueId: issue.id, body } });
+      { input: { issueId: issue.id, body } }, `${delivery}-comment`);
     if (!commentResult.commentCreate.success) throw new Error('Linear did not save the review comment');
     const updateResult = await linearRequest<{ issueUpdate: { success: boolean; issue: { state: { name: string } } | null } }>(token,
       `mutation ShowcaseReviewState($id: String!, $stateId: String!) {
         issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { state { name } } }
-      }`, { id: issue.id, stateId: nextState.id });
+      }`, { id: issue.id, stateId: nextState.id }, `${delivery}-state`);
     if (!updateResult.issueUpdate.success || updateResult.issueUpdate.issue?.state.name !== nextStateName) {
       return NextResponse.json({ error: 'The review comment was saved, but Linear did not change the issue status. Please check Linear before retrying.' }, { status: 502 });
     }

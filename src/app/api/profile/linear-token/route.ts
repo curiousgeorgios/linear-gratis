@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { encryptToken } from '@/lib/encryption'
 import { isMissingSchemaError } from '@/lib/supabase-errors'
 import * as z from 'zod'
+import { configuredLinearToken } from '@/lib/linear-endpoint'
 
 const bodySchema = z.object({
   token: z.string().min(1).max(1000),
@@ -239,6 +240,7 @@ export async function GET() {
         .maybeSingle()
       if (connection) return NextResponse.json({ hasToken: true })
     }
+    if (configuredLinearToken(user.id)) return NextResponse.json({ hasToken: true })
 
     const { data: profile } = await supabaseAdmin
       .from('profiles')

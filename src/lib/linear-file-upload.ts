@@ -1,6 +1,6 @@
 import { validateFormAttachmentFile } from '@/lib/form-attachment'
+import { linearFetch } from '@/lib/linear-endpoint'
 
-const LINEAR_API_URL = 'https://api.linear.app/graphql'
 
 type LinearFileUploadPayload = {
   success: boolean
@@ -21,6 +21,7 @@ type LinearFileUploadResponse = {
 export async function uploadFileToLinear(
   apiToken: string,
   file: File,
+  idempotencyKey?: string,
 ): Promise<
   | { success: true; assetUrl: string }
   | { success: false; error: string }
@@ -44,21 +45,14 @@ export async function uploadFileToLinear(
     }
   `
 
-  const uploadRequest = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: apiToken.trim(),
-    },
-    body: JSON.stringify({
+  const uploadRequest = await linearFetch(apiToken, {
       query: mutation,
       variables: {
         contentType: file.type,
         filename: file.name,
         size: file.size,
       },
-    }),
-  })
+    }, { idempotencyKey })
 
   if (!uploadRequest.ok) {
     return {

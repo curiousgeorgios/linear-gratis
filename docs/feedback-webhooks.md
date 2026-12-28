@@ -103,6 +103,7 @@ The schema is intentionally tool-agnostic. Use `items` for generic tools, or `an
 - The public view must exist, be active, be unexpired, and have issue creation enabled.
 - Password protection on the public view is not required for signed server-to-server webhooks.
 - Signed requests return `202 Accepted` after size and signature checks, then payload validation, view lookup, Linear uploads, and issue creation continue in the background.
+- Connections with a [custom API address](../README.md#custom-api-address) always wait and return the created issue IDs. Sending the same body again returns the same issues.
 - Add `?sync=1` to the endpoint when you need the response to wait for payload/view validation, Linear processing, and created issue IDs.
 - One Linear issue is created per submitted item or annotation.
 - Item titles use `item.title`, then `item.comment`. Agentation annotation titles use the annotation comment.

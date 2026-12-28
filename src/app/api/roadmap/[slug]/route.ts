@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import type { Roadmap, KanbanColumn } from '@/lib/supabase';
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
+import { resolveLinearToken } from '@/lib/linear-connection';
 import { fetchRoadmapIssues, type RoadmapIssue } from '@/lib/linear';
 import { redactRoadmapIssue } from '@/lib/public-redaction';
 import {
@@ -154,25 +154,13 @@ export async function POST(
 }
 
 async function fetchRoadmapData(roadmap: Roadmap) {
-  // Get the user's Linear token
-  const { data: profileData, error: profileError } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', roadmap.user_id)
-    .single();
-
-  if (profileError || !profileData?.linear_api_token) {
+  const decryptedToken = await resolveLinearToken(roadmap);
+  if (!decryptedToken) {
     return NextResponse.json(
       { error: 'Unable to load data - Linear API token not found' },
       { status: 500 }
     );
   }
-
-  // Decrypt the token and fetch issues from Linear API
-  const decryptedToken = await decryptAndRotateTokenIfNeeded(
-    profileData.linear_api_token,
-    { userId: roadmap.user_id, admin: supabaseAdmin },
-  );
 
   if (!roadmap.project_ids || roadmap.project_ids.length === 0) {
     return NextResponse.json(

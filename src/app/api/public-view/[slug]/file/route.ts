@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { LINEAR_UPLOADS_ORIGIN, verifyPublicFileLink } from '@/lib/public-file-links'
+import { linearEndpoint } from '@/lib/linear-endpoint'
+import { verifyPublicFileLink } from '@/lib/public-file-links'
 import { authorisePublicView } from '@/lib/public-view-auth'
 import { resolveLinearTokenForPublicView } from '@/lib/public-view-issue-creation'
 
@@ -64,6 +65,7 @@ export async function GET(
 
     const auth = await authorisePublicView(slug, request)
     if (!auth.ok) return auth.response
+    if (auth.view.hide_personal_details) return notFound()
 
     const path = request.nextUrl.searchParams.get('path') ?? ''
     const signature = request.nextUrl.searchParams.get('sig') ?? ''
@@ -78,7 +80,7 @@ export async function GET(
     const range = request.headers.get('range')
     if (range) requestHeaders.set('Range', range)
 
-    const upstream = await fetch(`${LINEAR_UPLOADS_ORIGIN}/${path}`, { headers: requestHeaders })
+    const upstream = await fetch(`${linearEndpoint(token).uploads}/${path}`, { headers: requestHeaders })
     if (upstream.status === 404) return notFound()
     if (!upstream.ok) {
       console.error('Public file upstream error:', upstream.status)

@@ -1,19 +1,23 @@
-// Server only. Files on uploads.linear.app need a Linear token, so public
+// Server only. Files on uploads.linear.app (or a configured equivalent) need a token, so public
 // views link to /api/public-view/[slug]/file instead. Each link carries an
 // HMAC over (view, path): it never expires, and visitors cannot use the route
 // to fetch a file the view never showed them.
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
-
-export const LINEAR_UPLOADS_ORIGIN = 'https://uploads.linear.app'
+import { configuredUploadUrls, LINEAR_UPLOADS_URL } from '@/lib/linear-endpoint'
 
 // Markdown link and image destinations only: `](url` or `](<url`. A bare URL in
 // prose is left alone, as is any signature Linear itself already appended.
 const SEGMENT = String.raw`(?:[\w~-]|%[0-9A-Fa-f]{2})+(?:\.(?:[\w~-]|%[0-9A-Fa-f]{2})+)*`
-const UPLOAD_DESTINATION_PATTERN = new RegExp(
-  String.raw`(\]\(\s*<?)https://uploads\.linear\.app/(${SEGMENT}(?:/${SEGMENT})*)(?:\?signature=[\w.~%+-]*[\w-])?`,
-  'g',
-)
+
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function uploadDestinations(uploads: string): RegExp {
+  return new RegExp(
+    String.raw`(\]\(\s*<?)${escapePattern(uploads)}/(${SEGMENT}(?:/${SEGMENT})*)(?:\?signature=[\w.~%+-]*[\w-])?`,
+    'g',
+  )
+}
 
 function getSecret(): string {
   const secret = process.env.ACCESS_COOKIE_SECRET || process.env.ENCRYPTION_KEY
@@ -53,13 +57,19 @@ function decodeDisguises(text: string): string {
 }
 
 export function defuseUploadLinks(text: string): string {
+  const hosts = configuredUploadUrls().map((url) => new URL(url).host)
+  const pattern = new RegExp(hosts.map(escapePattern).join('|'), 'gi')
   const decoded = decodeDisguises(text)
-  if (!/uploads\.linear\.app/i.test(decoded)) return text
-  return decoded.replace(/uploads\.linear\.app/gi, 'uploads.linear[.]app')
+  if (!pattern.test(decoded)) return text
+  return decoded.replace(pattern, (host) => host.replace(/\.(?=[^.]*$)/, '[.]'))
 }
 
-export function signPublicFileLinks(markdown: string, view: { id: string; slug: string }): string {
-  return markdown.replace(UPLOAD_DESTINATION_PATTERN, (_match, opening: string, path: string) => {
+export function signPublicFileLinks(
+  markdown: string,
+  view: { id: string; slug: string },
+  uploads = LINEAR_UPLOADS_URL,
+): string {
+  return markdown.replace(uploadDestinations(uploads), (_match, opening: string, path: string) => {
     const query = `path=${encodeURIComponent(path)}&sig=${signPath(view.id, path)}`
     return `${opening}/api/public-view/${encodeURIComponent(view.slug)}/file?${query}`
   })

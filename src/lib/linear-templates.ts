@@ -1,4 +1,5 @@
-const LINEAR_API_URL = 'https://api.linear.app/graphql';
+import { linearFetch } from '@/lib/linear-endpoint';
+
 
 export type LinearIssueTemplate = {
   id: string;
@@ -353,14 +354,7 @@ async function fetchLinearTemplates(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<LinearTemplatesResponse> {
-  const response = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: apiToken.trim(),
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  const response = await linearFetch(apiToken, { query, variables });
 
   if (!response.ok) {
     return { errors: [{ message: `Linear API error: ${response.status} ${response.statusText}` }] };

@@ -1,3 +1,5 @@
+import { linearFetch } from '@/lib/linear-endpoint';
+
 /**
  * Shape of a Relay-style connection returned by the Linear GraphQL API.
  */
@@ -40,17 +42,10 @@ export async function paginateLinearConnection<T>(args: {
       };
     }
 
-    const response = await fetch('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: apiToken.trim(),
-      },
-      body: JSON.stringify({
+    const response = await linearFetch(apiToken, {
         query,
         variables: { ...variables, after: endCursor },
-      }),
-    });
+      });
 
     if (!response.ok) {
       let errorDetails = '';
@@ -358,14 +353,7 @@ export async function fetchRoadmapIssues(
       }
     `;
 
-    const response = await fetch('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: apiToken.trim(),
-      },
-      body: JSON.stringify({ query, variables: { filter } }),
-    });
+    const response = await linearFetch(apiToken, { query, variables: { filter } });
 
     if (!response.ok) {
       const errorText = await response.text();

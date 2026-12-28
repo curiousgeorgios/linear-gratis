@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { after, NextRequest, NextResponse } from 'next/server';
 import * as z from 'zod';
 import { supabaseAdmin, type PublicView } from '@/lib/supabase';
 import { checkRateLimit, getClientIp } from '@/lib/request-security';
 import { uploadFileToLinear } from '@/lib/linear-file-upload';
+import { supportsIdempotency } from '@/lib/linear-endpoint';
 import { MAX_FORM_ATTACHMENT_SIZE_BYTES } from '@/lib/form-attachment';
 import {
   appendAttachmentMarkdown,
@@ -125,6 +127,7 @@ type FeedbackProcessingResult =
 type FeedbackAttachmentUploadOptions = {
   item?: FeedbackItem;
   itemsById?: Map<string, FeedbackItem>;
+  idempotencyKey?: string;
 };
 
 type FeedbackAttachmentUploadResult =
@@ -501,7 +504,7 @@ async function uploadSingleFeedbackAttachment(
     return { ok: false, status: 400, error: `Invalid base64 attachment: ${attachment.fileName}` };
   }
 
-  const uploadResult = await uploadFileToLinear(apiToken, file);
+  const uploadResult = await uploadFileToLinear(apiToken, file, options.idempotencyKey);
   if (!uploadResult.success) {
     return {
       ok: false,
@@ -530,7 +533,10 @@ async function uploadFeedbackAttachments(
   if (!attachments?.length) return { ok: true, attachments: [] };
 
   const uploadResults = await Promise.all(
-    attachments.map((attachment) => uploadSingleFeedbackAttachment(apiToken, attachment, options)),
+    attachments.map((attachment, index) => uploadSingleFeedbackAttachment(apiToken, attachment, {
+      ...options,
+      idempotencyKey: options.idempotencyKey && `${options.idempotencyKey}-file-${index}`,
+    })),
   );
   const failedUpload = uploadResults.find(
     (result): result is Extract<FeedbackAttachmentUploadResult, { ok: false }> => !result.ok,
@@ -633,25 +639,6 @@ async function resolveFeedbackProcessingInput(options: {
   };
 }
 
-async function processAcceptedFeedback(options: {
-  slug: string;
-  clientIp: string;
-  rawBody: string;
-}): Promise<FeedbackProcessingResult> {
-  const parsed = parseFeedbackPayload(options.rawBody);
-  if (!parsed.ok) return parsed.result;
-
-  const resolved = await resolveFeedbackProcessingInput({
-    slug: options.slug,
-    clientIp: options.clientIp,
-    payload: parsed.payload,
-    items: parsed.items,
-  });
-  if (!resolved.ok) return resolved.result;
-
-  return processFeedbackSubmission(resolved.input);
-}
-
 async function processFeedbackItemIssue(options: {
   payload: FeedbackPayload;
   item: FeedbackItem;
@@ -661,11 +648,12 @@ async function processFeedbackItemIssue(options: {
   globalAttachments: UploadedFeedbackAttachment[];
   linearToken: string;
   view: PublicView;
+  delivery: string;
 }): Promise<FeedbackProcessingResult> {
   const itemAttachmentUpload = await uploadFeedbackAttachments(
     options.linearToken,
     options.item.attachments,
-    { item: options.item, itemsById: options.itemsById },
+    { item: options.item, itemsById: options.itemsById, idempotencyKey: `${options.delivery}-item-${options.index}` },
   );
   if (!itemAttachmentUpload.ok) {
     return {
@@ -684,6 +672,7 @@ async function processFeedbackItemIssue(options: {
       [...options.globalAttachments, ...itemAttachmentUpload.attachments],
     ),
     labelIds: [],
+    idempotencyKey: `${options.delivery}-issue-${options.index}`,
   });
 
   if (!result.ok) {
@@ -703,12 +692,13 @@ async function processFeedbackSubmission(options: {
   items: FeedbackItem[];
   linearToken: string;
   view: PublicView;
+  delivery: string;
 }): Promise<FeedbackProcessingResult> {
   const itemsById = buildFeedbackItemMap(options.items);
   const globalAttachmentUpload = await uploadFeedbackAttachments(
     options.linearToken,
     options.payload.attachments,
-    { item: options.items.length === 1 ? options.items[0] : undefined, itemsById },
+    { item: options.items.length === 1 ? options.items[0] : undefined, itemsById, idempotencyKey: options.delivery },
   );
   if (!globalAttachmentUpload.ok) {
     return {
@@ -726,6 +716,7 @@ async function processFeedbackSubmission(options: {
         globalAttachmentUpload.attachments,
       ),
       labelIds: [],
+      idempotencyKey: `${options.delivery}-issue`,
     });
 
     if (!result.ok) {
@@ -848,15 +839,32 @@ export async function POST(
       return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 401 });
     }
 
-    const shouldProcessSynchronously = request.nextUrl.searchParams.get('sync') === '1';
+    const parsed = parseFeedbackPayload(rawBody);
+    if (!parsed.ok) return feedbackProcessingResponse(parsed.result);
 
-    if (!shouldProcessSynchronously) {
+    const resolved = await resolveFeedbackProcessingInput({
+      slug,
+      clientIp,
+      payload: parsed.payload,
+      items: parsed.items,
+    });
+    if (!resolved.ok) return feedbackProcessingResponse(resolved.result);
+
+    const input = {
+      ...resolved.input,
+      delivery: createHash('sha256').update(`${resolved.input.view.id}\n${rawBody}`).digest('hex'),
+    };
+
+    // Save before confirming where a repeated delivery is safe, so nothing confirmed can be lost.
+    // Linear is slower and cannot spot a repeat, so a sender that times out and retries would
+    // create duplicates. Those deliveries are confirmed first and saved in the background.
+    const saveFirst = supportsIdempotency(input.linearToken) || request.nextUrl.searchParams.get('sync') === '1';
+    if (!saveFirst) {
       try {
         const startedAt = Date.now();
         after(async () => {
           try {
-            const result = await processAcceptedFeedback({ slug, clientIp, rawBody });
-            logFeedbackProcessingResult(slug, result, startedAt);
+            logFeedbackProcessingResult(slug, await processFeedbackSubmission(input), startedAt);
           } catch (error) {
             console.error(`Feedback webhook background processing crashed for ${slug}:`, error);
           }
@@ -879,19 +887,7 @@ export async function POST(
       }
     }
 
-    const parsed = parseFeedbackPayload(rawBody);
-    if (!parsed.ok) return feedbackProcessingResponse(parsed.result);
-
-    const resolved = await resolveFeedbackProcessingInput({
-      slug,
-      clientIp,
-      payload: parsed.payload,
-      items: parsed.items,
-    });
-    if (!resolved.ok) return feedbackProcessingResponse(resolved.result);
-
-    const result = await processFeedbackSubmission(resolved.input);
-    return feedbackProcessingResponse(result);
+    return feedbackProcessingResponse(await processFeedbackSubmission(input));
   } catch (error) {
     if (error instanceof SyntaxError) {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });

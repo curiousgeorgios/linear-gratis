@@ -120,6 +120,13 @@ export type PublicView = {
   show_project_updates: boolean
   allowed_statuses: string[]
   allowed_label_ids: string[]
+  hide_personal_details?: boolean
+  // Private to the organisation. Never send this list to visitors.
+  hidden_names?: string[]
+  review_issues_after?: string | null
+  published_label_id?: string | null
+  // Sent to visitors in place of the two fields above.
+  reviews_new_issues?: boolean
   password_protected: boolean
   password_hash?: string
   expires_at?: string

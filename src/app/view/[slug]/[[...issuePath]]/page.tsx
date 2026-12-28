@@ -541,6 +541,7 @@ export default function PublicViewPage({ params }: PublicViewPageProps) {
         apiToken="dummy"
         viewSlug={slug}
         defaultStateName={defaultStateName}
+        reviewsNewIssues={view?.reviews_new_issues}
       />
 
       {/* Project Updates Modal */}

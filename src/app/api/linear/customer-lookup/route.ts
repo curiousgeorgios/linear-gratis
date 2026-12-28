@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedLinearToken } from "@/lib/linear-auth";
+import { linearFetch } from '@/lib/linear-endpoint';
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,14 +35,7 @@ export async function POST(request: NextRequest) {
       }
     `;
 
-    const response = await fetch("https://api.linear.app/graphql", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: linearToken.trim(),
-      },
-      body: JSON.stringify({ query }),
-    });
+    const response = await linearFetch(linearToken, { query });
 
     if (!response.ok) {
       throw new Error(

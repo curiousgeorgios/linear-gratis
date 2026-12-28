@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
-import { supabaseAdmin, type Roadmap } from '@/lib/supabase'
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation'
-import { getTokenForConnection } from '@/lib/linear-connection'
+import type { Roadmap } from '@/lib/supabase'
+import { resolveLinearToken } from '@/lib/linear-connection'
+import { linearFetch } from '@/lib/linear-endpoint'
 
 type ResolveRoadmapIssueResult =
   | { ok: true; issueId: string; stateType: string }
@@ -27,7 +27,7 @@ export async function resolveRoadmapIssue(
     }
   }
 
-  const linearToken = await resolveTokenForRoadmap(roadmap)
+  const linearToken = await resolveLinearToken(roadmap)
   if (!linearToken) {
     return {
       ok: false,
@@ -49,14 +49,7 @@ export async function resolveRoadmapIssue(
     }
   `
 
-  const response = await fetch('https://api.linear.app/graphql', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: linearToken.trim(),
-    },
-    body: JSON.stringify({ query, variables: { issueId: requestedIssueId } }),
-  })
+  const response = await linearFetch(linearToken, { query, variables: { issueId: requestedIssueId } })
 
   if (!response.ok) {
     return {
@@ -90,29 +83,4 @@ export async function resolveRoadmapIssue(
   }
 
   return { ok: true, issueId: issue.id, stateType: issue.state.type }
-}
-
-async function resolveTokenForRoadmap(
-  roadmap: Pick<Roadmap, 'user_id' | 'linear_connection_id'>,
-): Promise<string | null> {
-  if (roadmap.linear_connection_id) {
-    return getTokenForConnection(roadmap.linear_connection_id)
-  }
-
-  // Legacy fallback while linear_connection_id is being backfilled: read the
-  // token off the roadmap creator's profile. Removed in the contract.
-  const { data: profile, error } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', roadmap.user_id)
-    .single()
-  if (error || !profile?.linear_api_token) return null
-  try {
-    return await decryptAndRotateTokenIfNeeded(profile.linear_api_token, {
-      userId: roadmap.user_id,
-      admin: supabaseAdmin,
-    })
-  } catch {
-    return null
-  }
 }
