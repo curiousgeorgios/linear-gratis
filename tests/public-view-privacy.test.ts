@@ -160,7 +160,7 @@ describe('hiding personal details', () => {
       hidePersonalText('Mark it done, the same way as [docs](https://example.org/a). Ask Mark Bell or Sam.', details),
       'Mark it done, the same way as [docs](https://example.org/a). Ask [name hidden] or [name hidden].',
     )
-    const ordinary = 'Version 4.12.3 costs $12500000 or 25,000 on 2026-09-12, see 0f8afe8c-b8aa-4bf6-b165-d91c3ebd1c1d'
+    const ordinary = 'Version 4.12.3 costs $12500000 or 25,000 on 2026-09-12, see 7c1d2e3f-0a1b-4c2d-8e3f-0123456789ab'
     assert.equal(hidePersonalText(ordinary, collectPersonalDetails([], [])), ordinary)
   })
 
