@@ -32,7 +32,7 @@ jobs:
       - name: Set up Node 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -60,7 +60,7 @@ jobs:
       - name: Set up Node 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -71,6 +71,10 @@ jobs:
         uses: supabase/setup-cli@v3
         with:
           version: 3.6.0
+
+      # Linux may give these ports to an outgoing connection before Supabase starts.
+      - name: Reserve the local database ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
       - name: Build disposable local database
         run: |
