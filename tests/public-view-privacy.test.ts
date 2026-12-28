@@ -41,7 +41,7 @@ const detail = await import('../src/app/api/public-view/[slug]/issue/[issueId]/r
 const file = await import('../src/app/api/public-view/[slug]/file/route')
 const updates = await import('../src/app/api/public-view/[slug]/project-updates/route')
 const { collectPersonalDetails, hidePersonalText } = await import('../src/lib/personal-details')
-const { ViewPrivacyFields, changedPrivacyColumns, viewPrivacyColumns, viewPrivacyFrom, DEFAULT_VIEW_PRIVACY } = await import('../src/components/view-privacy-fields')
+const { ViewPrivacyFields, viewPrivacyColumns, viewPrivacyFrom, DEFAULT_VIEW_PRIVACY } = await import('../src/components/view-privacy-fields')
 
 const SECRET = /Quentin|Zelda|Ophelia|Private Mention|Barnaby|@example|0412|uploads\.linear|avatar\.example|linear\.app\/demo/i
 const assignee = { id: 'user-2', name: 'Quentin Smythe', avatarUrl: 'https://avatar.example/q.png' }
@@ -166,16 +166,25 @@ describe('hiding personal details', () => {
 
   test('hides common ways of writing contact details and files', () => {
     const none = collectPersonalDetails([], [])
-    for (const phone of ['1300 123 456', '9876 5432', '(415) 555-2671', '+49 151 23456789', '+86 138 1234 5678', '0412.345.678', '_0412 345 678_', '0412\u00a0345\u00a0678']) {
+    for (const phone of ['1300 123 456', '9876 5432', '(415) 555-2671', '+49 151 23456789', '+86 138 1234 5678', '0412.345.678', '_0412 345 678_', 'Mobile-0412 345 678', '0412\u00a0345\u00a0678']) {
       assert.doesNotMatch(hidePersonalText(`Call ${phone} today`, none), /\d/, phone)
     }
-    for (const email of ['john\\_smith@example.org', 'jøhn@example.org', 'john@münchen.de', 'john&#x40;example.org', '<mailto:john@example.org>', '[john](mailto:john@example.org)']) {
+    for (const email of ['john\\_smith@example.org', 'jøhn@example.org', 'john@münchen.de', 'john&#x40;example.org', '<mailto:john@example.org>']) {
       assert.equal(hidePersonalText(`Ask ${email} now`, none), 'Ask [email hidden] now', email)
     }
     for (const upload of ['![a [b] c](https://x.example/y.png)', '![a][ref]', "![a](x.png 'title')", 'https://public.linear.app/a/b', '[Attachment](https://files.example/passport.pdf)', '<img src="https://x.example/y.png">']) {
       assert.equal(hidePersonalText(`See ${upload}`, none), 'See [attachment hidden]', upload)
     }
     assert.doesNotMatch(hidePersonalText('[![photo](https://x.example/y.png)](https://ok.example/)', none), /y\.png/)
+  })
+
+  test('hides links that lead to a person', () => {
+    const none = collectPersonalDetails([], [])
+    for (const target of ['mailto:john@example.org', 'tel:0412345678', 'sms:0412345678', 'https://wa.me/61412345678', 'https://x.example/?to=0412345678', 'https://x.example/%2B61412345678']) {
+      assert.doesNotMatch(hidePersonalText(`[call](${target}) or ${target}`, none), /john|412/, target)
+    }
+    const ordinary = 'https://docs.example/d/1234567890123456789/edit?gid=998877665'
+    assert.equal(hidePersonalText(ordinary, none), ordinary)
   })
 
   test('hides names that appear in links', () => {
@@ -258,11 +267,6 @@ describe('reviewing new issues', () => {
 })
 
 describe('the privacy settings', () => {
-  test('save only what was changed, so an old tab cannot publish waiting issues', () => {
-    assert.deepEqual(changedPrivacyColumns(DEFAULT_VIEW_PRIVACY, DEFAULT_VIEW_PRIVACY), {})
-    assert.deepEqual(changedPrivacyColumns(DEFAULT_VIEW_PRIVACY, { ...DEFAULT_VIEW_PRIVACY, hidePersonalDetails: true }), { hide_personal_details: true })
-  })
-
   const render = (value: typeof DEFAULT_VIEW_PRIVACY) => renderToStaticMarkup(createElement(ViewPrivacyFields, {
     id: 'view', value, onChange: () => {}, labels: [{ id: 'public', name: 'Public' }],
   }))

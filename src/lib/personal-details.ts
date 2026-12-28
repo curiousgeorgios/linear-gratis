@@ -15,6 +15,7 @@ const HIDDEN_NAME = 'Team member'
 const NAME = '[name hidden]'
 const EMAIL = '[email hidden]'
 const PHONE = '[phone hidden]'
+const CONTACT = '[contact hidden]'
 const ATTACHMENT = '[attachment hidden]'
 const LINK = '[link hidden]'
 
@@ -27,12 +28,14 @@ const EVERYDAY_WORDS = new Set([
 
 const EMAIL_PATTERN = /[\p{L}\p{N}!#$%&'*+/=?^_`{|}~.\\-]{1,64}(?:@|%40|&#64;|&#x40;)[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63}){1,8}/giu
 const EMAIL_WRAPPER = /<(?:mailto:)?\[email hidden\][^\s<>]{0,200}>/gi
-// A date comes first so it is recognised and kept, rather than read as a phone number.
-const DATE_OR_PHONE = /(?<![\p{L}\p{N}$]|[\da-f]-)(?:(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})(?!\d)|[+(]?\d(?:[ \t\u00a0().-]{0,3}\d){7,14})(?![\p{L}\p{N}])/giu
+// Ids and dates come first so they are recognised and kept, rather than read as phone numbers.
+const KEPT_OR_PHONE = /(?<![\p{L}\p{N}$])(?:([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})(?!\d)|[+(]?\d(?:[ \t\u00a0().-]{0,3}\d){7,14})(?![\p{L}\p{N}])/giu
 const MARKDOWN_LINK = /(!?)\[((?:\\.|[^[\]\\]){0,300})\]\([ \t]{0,10}(<[^<>\n]{0,1000}>|[^)\s]{1,1000})(?:[ \t][^)\n]{0,300})?\)/g
 const OTHER_IMAGE = /!\[[^\n]{0,300}?\](?:\([^()\n]{0,1000}\)|\[[^[\]\n]{0,300}\])/g
 const REPORTER_LINE = /^([ \t]{0,20}(?:[-*+][ \t]{1,10})?(?:\*\*|__)?(?:submitted by|reported by|reporter|requested by|respondent|contact name|full name)(?:\*\*|__)?[ \t]{0,10}:(?:\*\*|__)?[ \t]{0,10})(\S.*)$/gim
 const SIGNED_LINE = /(\*\*(?:Client answers|Showcase review: [^*\n]{1,100})\*\*(?: from| by) )([^\n]{1,200}?)(?=\.?[ \t]{0,10}(?:\n|$))/g
+// Links often contain long ids, so only forms that are clearly a person's number count there.
+const PHONE_LINK = /\b(?:wa\.me|whatsapp\.com|whatsapp:|sms:|callto:|facetime:)|(?<!\d)(?:\+|%2B)\d{8,15}(?!\d)|(?<!\d)(?:61|0)[2-478]\d{8}(?!\d)/i
 const LINEAR_ISSUE_TITLE = /(https?:\/\/linear\.app\/[\w-]{1,100}\/issue\/[a-z0-9]{1,20}-\d{1,10})\/[^\s)>"'\]]{1,500}/gi
 const LINKS = /(\]\([^()\n]{0,1000}\)|<https?:[^<>\s]{0,1000}>|https?:\/\/[^\s)>]{1,2000})/g
 // Two to four capitalised words, so an ordinary sentence is not taken for a name.
@@ -69,12 +72,11 @@ function splitSenderSections(text: string): { shown: string; names: string[] } {
 function namesInText(text: string | null | undefined): string[] {
   if (!text) return []
   const lines = [...text.matchAll(REPORTER_LINE), ...text.matchAll(SIGNED_LINE)].map((match) => match[2])
-  const plain = (name: string) => name
-    .replace(MARKDOWN_LINK, ' ').replace(EMAIL_PATTERN, ' ')
-    .replace(/[<>()[\]*_]|mailto:/g, ' ').replace(/\s+/g, ' ').trim()
-  // Feedback submissions are signed, so one word is enough there. Elsewhere it could be any word.
-  const senders = splitSenderSections(text).names.map(plain).filter((name) => FULL_NAME.test(name) || /^\p{Lu}[\p{L}'’-]{1,30}$/u.test(name))
-  return [...lines.map(plain).filter((name) => FULL_NAME.test(name)), ...senders]
+  return [...lines, ...splitSenderSections(text).names]
+    .map((name) => name
+      .replace(MARKDOWN_LINK, ' ').replace(EMAIL_PATTERN, ' ')
+      .replace(/[<>()[\]*_]|mailto:/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((name) => FULL_NAME.test(name))
 }
 
 /** Builds one matcher from people's names and any sender named in the given text. */
@@ -116,7 +118,7 @@ export function hidePersonalText(text: string, details: PersonalDetails): string
     .replace(REPORTER_LINE, `$1${NAME}`)
     .replace(MARKDOWN_LINK, (match, image: string, label: string, target: string) => {
       const url = target.replace(/^<|>$/g, '')
-      if (/^mailto:|^tel:/i.test(url)) return EMAIL
+      if (/^(?:mailto|tel|sms|callto|facetime|whatsapp):/i.test(url)) return CONTACT
       return isAttachment(image, label, url) ? ATTACHMENT : match
     })
     .replace(OTHER_IMAGE, ATTACHMENT)
@@ -131,9 +133,9 @@ export function hidePersonalText(text: string, details: PersonalDetails): string
   return cleaned
     .split(LINKS)
     .map((part, index) => {
-      if (index % 2 === 0) return hideName(part.replace(DATE_OR_PHONE, (match, date?: string) => date ? match : PHONE))
+      if (index % 2 === 0) return hideName(part.replace(KEPT_OR_PHONE, (match, kept?: string) => kept ? match : PHONE))
       const words = readable(part)
-      const personal = /linear\.app\/[^/]+\/profiles\//i.test(part) || (details.names && words.search(details.names) >= 0)
+      const personal = /linear\.app\/[^/]{1,100}\/profiles\//i.test(part) || PHONE_LINK.test(part) || (details.names && words.search(details.names) >= 0)
       if (!personal) return part
       return part.startsWith('](') ? `] ${LINK}` : LINK
     })

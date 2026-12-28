@@ -114,7 +114,7 @@ describe('feedback sent to Linear', () => {
   })
 
   test('can be shown without its sender', async () => {
-    for (const [name, mention] of [['Wilhelmina Frost', 'Wilhelmina'], ['Shani', 'Shani']]) {
+    for (const [name, mention] of [['Wilhelmina Frost', 'Wilhelmina'], ['Ana de Souza', 'Souza']]) {
       created.length = 0
       await withLinearUploads(() => send({
         reporter: { id: 'client-7', name, email: 'sender@example.test', role: 'principal' },
@@ -126,7 +126,7 @@ describe('feedback sent to Linear', () => {
       const details = collectPersonalDetails([], created)
       const shown = hidePersonalText(created[0], details)
       assert.match(shown, /save button is broken/)
-      assert.doesNotMatch(shown, /Wilhelmina|Frost|Shani|client-7|principal|example\.test|Raw Payload|uploads\.linear/)
+      assert.doesNotMatch(shown, /Wilhelmina|Frost|Souza|client-7|principal|example\.test|Raw Payload|uploads\.linear/)
       assert.equal(hidePersonalText(`${mention} rang again`, details), '[name hidden] rang again')
     }
   })

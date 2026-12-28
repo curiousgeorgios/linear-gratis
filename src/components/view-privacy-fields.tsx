@@ -60,16 +60,6 @@ export function viewPrivacyColumns(privacy: ViewPrivacy): PrivacyColumns {
   };
 }
 
-/** Only what was changed here, so saving a page that was left open cannot undo a change made elsewhere. */
-export function changedPrivacyColumns(before: ViewPrivacy, after: ViewPrivacy): Partial<PrivacyColumns> {
-  const saved = viewPrivacyColumns(before);
-  return Object.fromEntries(
-    Object.entries(viewPrivacyColumns(after)).filter(
-      ([column, value]) => JSON.stringify(value) !== JSON.stringify(saved[column as keyof PrivacyColumns]),
-    ),
-  );
-}
-
 type ViewPrivacyFieldsProps = {
   id: string;
   value: ViewPrivacy;

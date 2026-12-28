@@ -38,7 +38,6 @@ import { Navigation } from "@/components/navigation";
 import {
   DEFAULT_VIEW_PRIVACY,
   ViewPrivacyFields,
-  changedPrivacyColumns,
   viewPrivacyColumns,
   viewPrivacyFrom,
   type ViewPrivacy,
@@ -758,7 +757,7 @@ export default function PublicViewsPage() {
         passwordHash = null;
       }
 
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from("public_views")
         .update({
           name: viewName,
@@ -773,10 +772,13 @@ export default function PublicViewsPage() {
           excluded_issue_ids: excludedIssueIds,
           excluded_linear_issue_ids: excludedIssueIds,
           allowed_label_ids: allowedLabelIds,
-          ...changedPrivacyColumns(viewPrivacyFrom(editingView), privacy),
+          ...viewPrivacyColumns(privacy),
           ...sourceData,
         })
-        .eq("id", editingView.id);
+        .eq("id", editingView.id)
+        // A page left open must not undo a later change, such as holding new issues for review.
+        .eq("updated_at", editingView.updated_at)
+        .select("id");
 
       if (error) {
         setMessage({
@@ -784,6 +786,11 @@ export default function PublicViewsPage() {
           text: "Failed to update view. Please try again.",
         });
         console.error("Error updating view:", error);
+      } else if (updated.length === 0) {
+        setMessage({
+          type: "error",
+          text: "This view was changed somewhere else. Reload the page, then make your change again.",
+        });
       } else {
         setMessage({ type: "success", text: "View updated successfully!" });
         resetForm();
