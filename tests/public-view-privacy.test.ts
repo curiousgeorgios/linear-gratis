@@ -183,6 +183,7 @@ describe('hiding personal details', () => {
     for (const target of ['mailto:john@example.org', 'tel:0412345678', 'sms:0412345678', 'https://wa.me/61412345678', 'https://x.example/?to=0412345678', 'https://x.example/%2B61412345678']) {
       assert.doesNotMatch(hidePersonalText(`[call](${target}) or ${target}`, none), /john|412/, target)
     }
+    assert.doesNotMatch(hidePersonalText('[a [b] c](tel:5551234567)', none), /555/)
     const ordinary = 'https://docs.example/d/1234567890123456789/edit?gid=998877665'
     assert.equal(hidePersonalText(ordinary, none), ordinary)
   })

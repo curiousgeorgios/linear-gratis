@@ -34,8 +34,9 @@ const MARKDOWN_LINK = /(!?)\[((?:\\.|[^[\]\\]){0,300})\]\([ \t]{0,10}(<[^<>\n]{0
 const OTHER_IMAGE = /!\[[^\n]{0,300}?\](?:\([^()\n]{0,1000}\)|\[[^[\]\n]{0,300}\])/g
 const REPORTER_LINE = /^([ \t]{0,20}(?:[-*+][ \t]{1,10})?(?:\*\*|__)?(?:submitted by|reported by|reporter|requested by|respondent|contact name|full name)(?:\*\*|__)?[ \t]{0,10}:(?:\*\*|__)?[ \t]{0,10})(\S.*)$/gim
 const SIGNED_LINE = /(\*\*(?:Client answers|Showcase review: [^*\n]{1,100})\*\*(?: from| by) )([^\n]{1,200}?)(?=\.?[ \t]{0,10}(?:\n|$))/g
+const CONTACT_LINK = /\b(?:mailto|tel|sms|callto|facetime|whatsapp):|\b(?:wa\.me|whatsapp\.com)\b/i
 // Links often contain long ids, so only forms that are clearly a person's number count there.
-const PHONE_LINK = /\b(?:wa\.me|whatsapp\.com|whatsapp:|sms:|callto:|facetime:)|(?<!\d)(?:\+|%2B)\d{8,15}(?!\d)|(?<!\d)(?:61|0)[2-478]\d{8}(?!\d)/i
+const PHONE_IN_LINK = /(?<!\d)(?:\+|%2B)\d{8,15}(?!\d)|(?<!\d)(?:61|0)[2-478]\d{8}(?!\d)/i
 const LINEAR_ISSUE_TITLE = /(https?:\/\/linear\.app\/[\w-]{1,100}\/issue\/[a-z0-9]{1,20}-\d{1,10})\/[^\s)>"'\]]{1,500}/gi
 const LINKS = /(\]\([^()\n]{0,1000}\)|<https?:[^<>\s]{0,1000}>|https?:\/\/[^\s)>]{1,2000})/g
 // Two to four capitalised words, so an ordinary sentence is not taken for a name.
@@ -72,6 +73,8 @@ function splitSenderSections(text: string): { shown: string; names: string[] } {
 function namesInText(text: string | null | undefined): string[] {
   if (!text) return []
   const lines = [...text.matchAll(REPORTER_LINE), ...text.matchAll(SIGNED_LINE)].map((match) => match[2])
+  // One word alone is not enough: visitors can write these lines too. The sender's own section is
+  // removed either way, and the view's settings can list any other name to hide.
   return [...lines, ...splitSenderSections(text).names]
     .map((name) => name
       .replace(MARKDOWN_LINK, ' ').replace(EMAIL_PATTERN, ' ')
@@ -118,7 +121,7 @@ export function hidePersonalText(text: string, details: PersonalDetails): string
     .replace(REPORTER_LINE, `$1${NAME}`)
     .replace(MARKDOWN_LINK, (match, image: string, label: string, target: string) => {
       const url = target.replace(/^<|>$/g, '')
-      if (/^(?:mailto|tel|sms|callto|facetime|whatsapp):/i.test(url)) return CONTACT
+      if (CONTACT_LINK.test(url)) return CONTACT
       return isAttachment(image, label, url) ? ATTACHMENT : match
     })
     .replace(OTHER_IMAGE, ATTACHMENT)
@@ -135,7 +138,7 @@ export function hidePersonalText(text: string, details: PersonalDetails): string
     .map((part, index) => {
       if (index % 2 === 0) return hideName(part.replace(KEPT_OR_PHONE, (match, kept?: string) => kept ? match : PHONE))
       const words = readable(part)
-      const personal = /linear\.app\/[^/]{1,100}\/profiles\//i.test(part) || PHONE_LINK.test(part) || (details.names && words.search(details.names) >= 0)
+      const personal = /linear\.app\/[^/]{1,100}\/profiles\//i.test(part) || CONTACT_LINK.test(part) || PHONE_IN_LINK.test(part) || (details.names && words.search(details.names) >= 0)
       if (!personal) return part
       return part.startsWith('](') ? `] ${LINK}` : LINK
     })
