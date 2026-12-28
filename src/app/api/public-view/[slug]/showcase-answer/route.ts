@@ -7,6 +7,7 @@ import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { clientQuestions } from '@/lib/showcase-client-questions';
 import { resolveReviewIntegration, isEligibleReviewIssue } from '@/lib/showcase-review-policy';
 import { linearRequest } from '@/lib/linear-request';
+import { isIssueVisible } from '@/lib/public-view-visibility';
 import { hidePersonalText, loadPersonalDetails } from '@/lib/personal-details';
 import { defuseUploadLinks } from '@/lib/public-file-links';
 
@@ -56,26 +57,37 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const issueResult = await linearRequest<{ issue: {
       id: string; identifier: string; description: string | null;
       team: { id: string; states: { nodes: Array<{ id: string; name: string }> } };
-      cycle: { id: string } | null; assignee: { id: string } | null; state: { name: string };
+      cycle: { id: string } | null; assignee: { id: string; name: string } | null; state: { name: string };
+      createdAt: string; labels: { nodes: Array<{ id: string }> };
+      comments: { nodes: Array<{ body: string; user: { name: string } | null }> };
     } | null }>(token, `query ShowcaseAnswerIssue($id: String!) {
       issue(id: $id) { id identifier description team { id states { nodes { id name } } }
-        cycle { id } assignee { id } state { name } }
+        cycle { id } assignee { id name } state { name } createdAt labels { nodes { id } }
+        comments { nodes { body user { name } } } }
     }`, { id: parsed.data.issueId });
     const issue = issueResult.issue;
-    if (!issue || issue.identifier !== parsed.data.issueId || !isEligibleReviewIssue(issue, policy, 'answers')) {
+    if (!issue || issue.identifier !== parsed.data.issueId || !isEligibleReviewIssue(issue, policy, 'answers') ||
+      !isIssueVisible(view as PublicView, { ...issue, labels: issue.labels.nodes })) {
       return new NextResponse(null, { status: 404 });
     }
     if (issue.state.name !== workflow.fromState) {
       return NextResponse.json({ error: `This issue is ${issue.state.name}; it is no longer waiting for client answers.`, state: issue.state.name }, { status: 409 });
     }
-    // Clients answer the questions as this view shows them, which may have names hidden.
-    const details = await loadPersonalDetails(token, view as PublicView, { texts: [issue.description] });
-    const currentQuestions = clientQuestions(
-      details && issue.description ? hidePersonalText(issue.description, details) : issue.description,
-      workflow.questionHeading,
-    );
-    if (!currentQuestions.length || currentQuestions.length !== parsed.data.answers.length ||
-      currentQuestions.some((question, index) => question !== parsed.data.answers[index].question)) {
+    // Clients answer the questions as this view shows them, which may have names hidden. The board
+    // and the issue page can hide different names, because only the issue page loads its comments.
+    const board = await loadPersonalDetails(token, view as PublicView);
+    const page = board && await loadPersonalDetails(token, view as PublicView, {
+      people: [issue.assignee?.name, ...issue.comments.nodes.map((comment) => comment.user?.name)],
+      texts: [issue.description, ...issue.comments.nodes.map((comment) => comment.body)],
+    });
+    const { answers } = parsed.data;
+    const answersCurrentQuestions = [board, page].some((details) => {
+      const shown = details && issue.description ? hidePersonalText(issue.description, details) : issue.description;
+      const questions = clientQuestions(shown, workflow.questionHeading);
+      return questions.length > 0 && questions.length === answers.length &&
+        questions.every((question, index) => question === answers[index].question);
+    });
+    if (!answersCurrentQuestions) {
       return NextResponse.json({ error: 'The questions changed in Linear. Refresh this page before answering.' }, { status: 409 });
     }
     const nextState = issue.team.states.nodes.find((state) => state.name === workflow.toState);

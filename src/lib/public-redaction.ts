@@ -14,6 +14,7 @@ export function redactPublicViewIssue(
         title: hidePersonalText(source.title, details),
         description: source.description && hidePersonalText(source.description, details),
         assignee: hidePerson(source.assignee),
+        labels: source.labels.map((label) => ({ ...label, name: hidePersonalText(label.name, details) })),
         // Linear puts the title in the address.
         url: '',
       }

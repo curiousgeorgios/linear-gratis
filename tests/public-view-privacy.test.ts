@@ -41,7 +41,7 @@ const detail = await import('../src/app/api/public-view/[slug]/issue/[issueId]/r
 const file = await import('../src/app/api/public-view/[slug]/file/route')
 const updates = await import('../src/app/api/public-view/[slug]/project-updates/route')
 const { collectPersonalDetails, hidePersonalText } = await import('../src/lib/personal-details')
-const { ViewPrivacyFields, viewPrivacyColumns, viewPrivacyFrom, DEFAULT_VIEW_PRIVACY } = await import('../src/components/view-privacy-fields')
+const { ViewPrivacyFields, changedPrivacyColumns, viewPrivacyColumns, viewPrivacyFrom, DEFAULT_VIEW_PRIVACY } = await import('../src/components/view-privacy-fields')
 
 const SECRET = /Quentin|Zelda|Ophelia|Private Mention|Barnaby|@example|0412|uploads\.linear|avatar\.example|linear\.app\/demo/i
 const assignee = { id: 'user-2', name: 'Quentin Smythe', avatarUrl: 'https://avatar.example/q.png' }
@@ -66,15 +66,21 @@ function issue(id: string, overrides: Record<string, unknown> = {}) {
 let issues: Array<Record<string, unknown>> = []
 let membersFail = false
 let updatesReply: (() => Response) | null = null
-const people = { nodes: [{ name: 'Barnaby Okafor', displayName: 'barnaby', email: 'barnaby@example.org' }], pageInfo: { hasNextPage: false } }
+// Barnaby is on the second page, so reading only the first would leave his name on show.
+const people = (after?: string | null) => after
+  ? { nodes: [{ name: 'Barnaby Okafor', displayName: 'barnaby' }], pageInfo: { hasNextPage: false, endCursor: null } }
+  : { nodes: [{ name: 'Someone Else', displayName: 'someone' }], pageInfo: { hasNextPage: true, endCursor: 'next' } }
 
 async function withLinear(run: () => Promise<Response>): Promise<Response> {
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
-    const { query } = JSON.parse(String(init?.body)) as { query: string }
+    const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: { after?: string | null } }
     if (/\bmembers\b/.test(query)) {
       if (membersFail) return Response.json({ errors: [{ message: 'no' }] })
-      return Response.json({ data: { team: { members: people }, project: { teams: { nodes: [{ members: people }] } } } })
+      return Response.json({ data: { team: { members: people(variables.after) } } })
+    }
+    if (query.includes('ViewProjectTeams')) {
+      return Response.json({ data: { project: { teams: { nodes: [{ id: TEAM_ID }], pageInfo: { hasNextPage: false } } } } })
     }
     if (query.includes('projectUpdates')) {
       if (updatesReply) return updatesReply()
@@ -154,7 +160,63 @@ describe('hiding personal details', () => {
       hidePersonalText('Mark it done, the same way as [docs](https://example.org/a). Ask Mark Bell or Sam.', details),
       'Mark it done, the same way as [docs](https://example.org/a). Ask [name hidden] or [name hidden].',
     )
-    assert.equal(hidePersonalText('Version 1.0412.345 costs $0412', collectPersonalDetails([], [])), 'Version 1.0412.345 costs $0412')
+    const ordinary = 'Version 4.12.3 costs $12500000 or 25,000 on 2026-09-12, see 0f8afe8c-b8aa-4bf6-b165-d91c3ebd1c1d'
+    assert.equal(hidePersonalText(ordinary, collectPersonalDetails([], [])), ordinary)
+  })
+
+  test('hides common ways of writing contact details and files', () => {
+    const none = collectPersonalDetails([], [])
+    for (const phone of ['1300 123 456', '9876 5432', '(415) 555-2671', '+49 151 23456789', '+86 138 1234 5678', '0412.345.678', '_0412 345 678_', '0412\u00a0345\u00a0678']) {
+      assert.doesNotMatch(hidePersonalText(`Call ${phone} today`, none), /\d/, phone)
+    }
+    for (const email of ['john\\_smith@example.org', 'jøhn@example.org', 'john@münchen.de', 'john&#x40;example.org', '<mailto:john@example.org>', '[john](mailto:john@example.org)']) {
+      assert.equal(hidePersonalText(`Ask ${email} now`, none), 'Ask [email hidden] now', email)
+    }
+    for (const upload of ['![a [b] c](https://x.example/y.png)', '![a][ref]', "![a](x.png 'title')", 'https://public.linear.app/a/b', '[Attachment](https://files.example/passport.pdf)', '<img src="https://x.example/y.png">']) {
+      assert.equal(hidePersonalText(`See ${upload}`, none), 'See [attachment hidden]', upload)
+    }
+    assert.doesNotMatch(hidePersonalText('[![photo](https://x.example/y.png)](https://ok.example/)', none), /y\.png/)
+  })
+
+  test('hides names that appear in links', () => {
+    const details = collectPersonalDetails(['Jane Citizen'], [])
+    assert.equal(
+      hidePersonalText('https://linear.app/acme/issue/ENG-1/refund-for-jane-citizen and [x](https://ok.example/jane%20citizen)', details),
+      'https://linear.app/acme/issue/ENG-1 and [x] [link hidden]',
+    )
+  })
+
+  test('ignores names from issues that nobody has approved', async () => {
+    view = { ...baseView, review_issues_after: '2026-06-01T00:00:00Z', published_label_id: 'public' }
+    issues = [
+      issue('1', { description: 'Click the Export Invoice button' }),
+      issue('2', { description: 'Reporter: Export Invoice', createdAt: '2026-06-02T00:00:00Z' }),
+    ]
+    assert.match(await (await loadList()).text(), /Click the Export Invoice button/)
+  })
+
+  test('hides the same names in the list as on the issue', async () => {
+    view = { ...baseView, allowed_statuses: ['Todo'] }
+    issues = [
+      issue('1', { description: 'Priya Natarajan asked for this', labels: { nodes: [{ id: 'l', name: 'Client: Priya Natarajan', color: '#000' }] } }),
+      issue('2', { description: 'Submitted by: Priya Natarajan', state: { id: 'b', name: 'Backlog', color: '#000', type: 'backlog' } }),
+    ]
+    for (const load of [loadList, loadIssue]) {
+      const body = await (await load()).text()
+      assert.doesNotMatch(body, /Priya|Natarajan/)
+      assert.match(body, /\[name hidden\] asked for this/)
+    }
+  })
+
+  test('stays quick on text written to slow it down', () => {
+    const details = collectPersonalDetails(['Jane Citizen'], [])
+    for (const piece of ['@', '[', '\n', 'a', '![a](', '![a](b ', '<', '<img ', '1 ', '[a](b', '\\[', 'Reporter: ', '## Reporter\n', 'a@b.', '](', 'Jane ', '**Client answers** from ']) {
+      const hostile = piece.repeat(Math.ceil(20_000 / piece.length))
+      const started = performance.now()
+      collectPersonalDetails([], [hostile])
+      hidePersonalText(hostile, details)
+      assert.ok(performance.now() - started < 1000, `slow on ${JSON.stringify(piece)}`)
+    }
   })
 })
 
@@ -190,12 +252,17 @@ describe('reviewing new issues', () => {
     assert.equal(viewPrivacyColumns({ ...saved, reviewNewIssues: true }).review_issues_after, rules.review_issues_after)
 
     const fresh = viewPrivacyColumns({ ...DEFAULT_VIEW_PRIVACY, reviewNewIssues: true, hiddenNames: ' Ann \nBo, Ann\n' })
-    assert.ok(Math.abs(Date.parse(fresh.review_issues_after!) - Date.now()) < 5000)
+    assert.equal(fresh.review_issues_after, 'now')
     assert.deepEqual(fresh.hidden_names, ['Ann', 'Bo'])
   })
 })
 
 describe('the privacy settings', () => {
+  test('save only what was changed, so an old tab cannot publish waiting issues', () => {
+    assert.deepEqual(changedPrivacyColumns(DEFAULT_VIEW_PRIVACY, DEFAULT_VIEW_PRIVACY), {})
+    assert.deepEqual(changedPrivacyColumns(DEFAULT_VIEW_PRIVACY, { ...DEFAULT_VIEW_PRIVACY, hidePersonalDetails: true }), { hide_personal_details: true })
+  })
+
   const render = (value: typeof DEFAULT_VIEW_PRIVACY) => renderToStaticMarkup(createElement(ViewPrivacyFields, {
     id: 'view', value, onChange: () => {}, labels: [{ id: 'public', name: 'Public' }],
   }))

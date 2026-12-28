@@ -26,7 +26,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'This view could not be loaded. Please try again.'
       },
       { status: 500 }
     );
@@ -109,7 +109,7 @@ export async function POST(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'This view could not be loaded. Please try again.'
       },
       { status: 500 }
     );
@@ -128,10 +128,11 @@ async function respondWithViewPayload(view: PublicView): Promise<NextResponse> {
   const issuesResult = await fetchLinearIssues(decryptedToken, {
     projectId: view.project_id || undefined,
     teamId: view.team_id || undefined,
-    statuses:
-      view.allowed_statuses?.length > 0 ? view.allowed_statuses : undefined,
-    labelIds:
-      view.allowed_label_ids?.length > 0 ? view.allowed_label_ids : undefined,
+    // Names to hide come from every issue, so narrow the list only when nothing is hidden.
+    ...(view.hide_personal_details ? {} : {
+      statuses: view.allowed_statuses?.length > 0 ? view.allowed_statuses : undefined,
+      labelIds: view.allowed_label_ids?.length > 0 ? view.allowed_label_ids : undefined,
+    }),
   });
 
   if (!issuesResult.success) {

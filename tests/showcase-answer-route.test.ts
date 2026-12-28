@@ -37,7 +37,8 @@ function issue(overrides: Record<string, unknown> = {}) {
   return {
     id: '55555555-5555-4555-8555-555555555555', identifier: 'DEMO-235', description,
     team: { id: TEAM_ID, states: { nodes: [{ id: 'progress-id', name: 'In Progress' }] } },
-    cycle: { id: CYCLE_ID }, assignee: { id: ASSIGNEE_ID }, state: { name: 'With client' }, ...overrides,
+    cycle: { id: CYCLE_ID }, assignee: { id: ASSIGNEE_ID }, state: { name: 'With client' },
+    createdAt: '2026-01-01T00:00:00Z', labels: { nodes: [] }, comments: { nodes: [] }, ...overrides,
   };
 }
 

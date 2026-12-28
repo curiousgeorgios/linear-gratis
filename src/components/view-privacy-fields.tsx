@@ -39,17 +39,35 @@ export function viewPrivacyFrom(view: PublicView): ViewPrivacy {
   };
 }
 
-export function viewPrivacyColumns(privacy: ViewPrivacy) {
+type PrivacyColumns = {
+  hide_personal_details: boolean;
+  hidden_names: string[];
+  review_issues_after: string | null;
+  published_label_id: string | null;
+};
+
+export function viewPrivacyColumns(privacy: ViewPrivacy): PrivacyColumns {
   return {
     hide_personal_details: privacy.hidePersonalDetails,
     hidden_names: [
       ...new Set(privacy.hiddenNames.split(/[\n,]/).map((name) => name.trim()).filter(Boolean)),
     ],
     review_issues_after: privacy.reviewNewIssues
-      ? privacy.reviewIssuesAfter ?? new Date().toISOString()
+      ? // The database turns "now" into its own time, so a wrong clock here cannot let issues through.
+        privacy.reviewIssuesAfter ?? "now"
       : null,
     published_label_id: privacy.reviewNewIssues ? privacy.publishedLabelId || null : null,
   };
+}
+
+/** Only what was changed here, so saving a page that was left open cannot undo a change made elsewhere. */
+export function changedPrivacyColumns(before: ViewPrivacy, after: ViewPrivacy): Partial<PrivacyColumns> {
+  const saved = viewPrivacyColumns(before);
+  return Object.fromEntries(
+    Object.entries(viewPrivacyColumns(after)).filter(
+      ([column, value]) => JSON.stringify(value) !== JSON.stringify(saved[column as keyof PrivacyColumns]),
+    ),
+  );
 }
 
 type ViewPrivacyFieldsProps = {
@@ -66,6 +84,11 @@ export function ViewPrivacyFields({ id, value, onChange, labels }: ViewPrivacyFi
 
   return (
     <>
+      <p className="text-xs text-muted-foreground">
+        The two options below apply to this view only. Roadmaps and other views of
+        the same source still show everything.
+      </p>
+
       <div className="flex items-start space-x-3">
         <div className="flex-shrink-0 mt-0.5">
           <Checkbox checked={value.hidePersonalDetails} onChange={toggleHide} />
@@ -107,7 +130,9 @@ export function ViewPrivacyFields({ id, value, onChange, labels }: ViewPrivacyFi
           <p className="text-xs text-muted-foreground mt-1">
             {reviewing && value.reviewIssuesAfter
               ? `Issues created after ${new Date(value.reviewIssuesAfter).toLocaleString()} stay hidden until you add the label below`
-              : "Existing issues stay visible. New ones stay hidden until you add a label"}
+              : value.reviewIssuesAfter
+                ? "Saving with this off will show every issue that is waiting for review"
+                : "Existing issues stay visible. New ones stay hidden until you add a label"}
           </p>
         </div>
       </div>

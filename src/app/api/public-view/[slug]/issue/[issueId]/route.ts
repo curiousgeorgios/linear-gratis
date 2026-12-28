@@ -490,7 +490,9 @@ export async function GET(
       url: details ? '' : issue.url,
       state: issue.state,
       assignee: assigneesVisible ? showPerson(issue.assignee) : undefined,
-      labels: labelsVisible ? issue.labels.nodes : [],
+      labels: labelsVisible
+        ? issue.labels.nodes.map((label) => details ? { ...label, name: hidePersonalText(label.name, details) } : label)
+        : [],
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
       comments: comments.map((comment) => ({
@@ -523,8 +525,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error ? error.message : 'Unknown error occurred',
+        error: 'This issue could not be loaded. Please try again.',
       },
       { status: 500 }
     );

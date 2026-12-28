@@ -6,6 +6,7 @@ import { resolveLinearTokenForPublicView } from '@/lib/public-view-issue-creatio
 import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { resolveReviewIntegration, isEligibleReviewIssue, configuredReviewIssue, hasCurrentReviewScope } from '@/lib/showcase-review-policy';
 import { linearRequest } from '@/lib/linear-request';
+import { isIssueVisible } from '@/lib/public-view-visibility';
 import { defuseUploadLinks } from '@/lib/public-file-links';
 
 const MAX_AGE_MS = 5 * 60 * 1000;
@@ -59,13 +60,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       team: { id: string; states: { nodes: Array<{ id: string; name: string }> } };
       cycle: { id: string } | null;
       assignee: { id: string } | null;
-      state: { name: string };
+      state: { name: string }; createdAt: string; labels: { nodes: Array<{ id: string }> };
     } | null }>(token, `query ShowcaseReviewIssue($id: String!) {
       issue(id: $id) { id identifier description team { id states { nodes { id name } } }
-        cycle { id } assignee { id } state { name } }
+        cycle { id } assignee { id } state { name } createdAt labels { nodes { id } } }
     }`, { id: parsed.data.issueId });
     const issue = issueResult.issue;
-    if (!issue || issue.identifier !== parsed.data.issueId || !isEligibleReviewIssue(issue, policy, 'review')) {
+    if (!issue || issue.identifier !== parsed.data.issueId || !isEligibleReviewIssue(issue, policy, 'review') ||
+      !isIssueVisible(view as PublicView, { ...issue, labels: issue.labels.nodes })) {
       return new NextResponse(null, { status: 404 });
     }
     if (issue.state.name !== workflow.fromState) {

@@ -35,6 +35,7 @@ mock.module('@/lib/public-view-issue-creation', () => ({
 process.env.FEEDBACK_WEBHOOK_SECRET = 'test-feedback-secret'
 
 const { POST } = await import('../src/app/api/public-view/[slug]/feedback/route')
+const { collectPersonalDetails, hidePersonalText } = await import('../src/lib/personal-details')
 
 const LINK = '![x](https://uploads.linear.app/aaaa/bbbb)'
 
@@ -110,6 +111,24 @@ describe('feedback sent to Linear', () => {
     assert.equal(created.length, 2)
     assert.match(created[0], /x=1\.5, y=2/)
     assert.match(created[0], /shot\.png \(annotation a1/)
+  })
+
+  test('can be shown without its sender', async () => {
+    for (const [name, mention] of [['Wilhelmina Frost', 'Wilhelmina'], ['Shani', 'Shani']]) {
+      created.length = 0
+      await withLinearUploads(() => send({
+        reporter: { id: 'client-7', name, email: 'sender@example.test', role: 'principal' },
+        items: [{ comment: 'The save button is broken' }],
+        attachments: [attachment],
+      }))
+      assert.match(created[0], /client-7/)
+
+      const details = collectPersonalDetails([], created)
+      const shown = hidePersonalText(created[0], details)
+      assert.match(shown, /save button is broken/)
+      assert.doesNotMatch(shown, /Wilhelmina|Frost|Shani|client-7|principal|example\.test|Raw Payload|uploads\.linear/)
+      assert.equal(hidePersonalText(`${mention} rang again`, details), '[name hidden] rang again')
+    }
   })
 
   test('reports upload and issue creation failures', async () => {

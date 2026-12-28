@@ -163,7 +163,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'Project updates could not be loaded. Please try again.'
       },
       { status: 500 }
     )

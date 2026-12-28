@@ -139,7 +139,7 @@ secret to a JSON array:
 ```json
 [
   {
-    "ids": ["<Linear connection id or user id>"],
+    "ids": ["<Linear connection id>"],
     "url": "https://issues.example.com/graphql",
     "uploads": "https://issues.example.com/files",
     "token": "<API token for that service>"
@@ -147,12 +147,16 @@ secret to a JSON array:
 ]
 ```
 
-Only the listed connections or users change, and each token is sent only to its
-own `url`. Leave out `uploads` if files stay on `https://uploads.linear.app`.
+Only the listed connections change, and each token is sent only to its own `url`.
+An account that has never had a connection can be listed by its user id. Leave out `uploads` if files stay on `https://uploads.linear.app`.
 Both addresses must use HTTPS.
 
+If the value is not valid, it is ignored and `linear.endpoints.invalid` is logged,
+so check a view after changing it.
+
 The service must return the first result again when it receives the same
-`Idempotency-Key` header twice. Feedback webhooks rely on that to save an issue
+`Idempotency-Key` header twice. For a file upload, it must return the same file
+with an upload address that still works. Feedback webhooks rely on that to save an issue
 before they reply, instead of replying first as they do for Linear.
 
 ### Private details on public views
@@ -166,6 +170,10 @@ Two options under **Security options** help when a public view shows client work
   recognised.
 - **Review new issues before they appear** keeps issues created from now on
   hidden until you add the label you choose. Existing issues stay visible.
+
+Both options apply to one view. Roadmaps and other views of the same source keep
+their own settings. Versions of the app released before these options ignore them,
+so turn off any view that uses them before rolling back.
 
 ## Database Migrations
 

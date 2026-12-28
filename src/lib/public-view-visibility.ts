@@ -29,14 +29,18 @@ export function isIssueVisible(view: ViewRules, issue: ViewIssue): boolean {
   const labelIds = issue.labels.map((label) => label.id)
   if (view.allowed_label_ids?.length && !view.allowed_label_ids.some((id) => labelIds.includes(id))) return false
 
-  if (view.review_issues_after) {
-    const published = Boolean(view.published_label_id) && labelIds.includes(view.published_label_id!)
-    // An issue with no readable date counts as new, so it stays hidden.
-    const existing = Date.parse(issue.createdAt ?? '') <= Date.parse(view.review_issues_after)
-    if (!published && !existing) return false
-  }
+  return !isAwaitingReview(view, issue)
+}
 
-  return true
+/** Whether an issue is new and nobody has approved it for this view yet. */
+export function isAwaitingReview(
+  view: Pick<ViewRules, 'review_issues_after' | 'published_label_id'>,
+  issue: Pick<ViewIssue, 'createdAt' | 'labels'>,
+): boolean {
+  if (!view.review_issues_after) return false
+  if (view.published_label_id && issue.labels.some((label) => label.id === view.published_label_id)) return false
+  // An issue with no readable date counts as new, so it stays hidden.
+  return !(Date.parse(issue.createdAt ?? '') <= Date.parse(view.review_issues_after))
 }
 
 export function issueBelongsToView(

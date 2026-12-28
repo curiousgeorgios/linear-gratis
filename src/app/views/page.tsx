@@ -38,6 +38,7 @@ import { Navigation } from "@/components/navigation";
 import {
   DEFAULT_VIEW_PRIVACY,
   ViewPrivacyFields,
+  changedPrivacyColumns,
   viewPrivacyColumns,
   viewPrivacyFrom,
   type ViewPrivacy,
@@ -772,7 +773,7 @@ export default function PublicViewsPage() {
           excluded_issue_ids: excludedIssueIds,
           excluded_linear_issue_ids: excludedIssueIds,
           allowed_label_ids: allowedLabelIds,
-          ...viewPrivacyColumns(privacy),
+          ...changedPrivacyColumns(viewPrivacyFrom(editingView), privacy),
           ...sourceData,
         })
         .eq("id", editingView.id);
