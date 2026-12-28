@@ -116,6 +116,7 @@ The local template lives in [.env.example](.env.example).
 | `CLOUDFLARE_ACCOUNT_ID` | For custom domains | Cloudflare account id used with the API token. |
 | `CLOUDFLARE_ZONE_ID` | For custom domains | Cloudflare zone ID used to manage custom hostnames. |
 | `FEEDBACK_WEBHOOK_SECRET` | For signed feedback | Shared HMAC secret for inbound public-view feedback webhooks. |
+| `LINEAR_API_ENDPOINTS` | No | Sends chosen connections to another service that offers Linear's GraphQL API. See [Custom API address](#custom-api-address). |
 | `NEXT_PUBLIC_APP_DOMAIN` | Recommended | Canonical app domain used for custom-domain CNAME instructions. |
 | `SUPABASE_DB_HOST` | Deployments | Production database host used only by the migration gate. |
 | `SUPABASE_DB_PORT` | Deployments | Production database port, normally `5432`. |
@@ -128,6 +129,51 @@ to the browser. Infisical `prod` is the source of truth for production secrets;
 the corresponding Worker secrets are deployment copies. Cloudflare cannot reveal
 an existing secret value, so migrate a Worker-only secret by recovering it from
 its original secure source or by coordinating a rotation with its consumers.
+
+### Custom API address
+
+Every connection uses Linear by default. If your issues live in another service
+that offers Linear's GraphQL API, set the server-only `LINEAR_API_ENDPOINTS`
+secret to a JSON array:
+
+```json
+[
+  {
+    "ids": ["<Linear connection id>"],
+    "url": "https://issues.example.com/graphql",
+    "uploads": "https://issues.example.com/files",
+    "token": "<API token for that service>"
+  }
+]
+```
+
+Only the listed connections change, and each token is sent only to its own `url`.
+An account that has never had a connection can be listed by its user id. Leave out `uploads` if files stay on `https://uploads.linear.app`.
+Both addresses must use HTTPS.
+
+If the value is not valid, it is ignored and `linear.endpoints.invalid` is logged,
+so check a view after changing it.
+
+The service must return the first result again when it receives the same
+`Idempotency-Key` header twice. For a file upload, it must return the same file
+with an upload address that still works. Feedback webhooks rely on that to save an issue
+before they reply, instead of replying first as they do for Linear.
+
+### Private details on public views
+
+Two options under **Security options** help when a public view shows client work:
+
+- **Hide personal details** removes names, email addresses, phone numbers and
+  attachments on the server. Names come from the team, the people on the issues
+  and "Submitted by" lines. Anyone else mentioned in the text must be added to
+  the list of other names, because a name in ordinary text cannot always be
+  recognised.
+- **Review new issues before they appear** keeps issues created from now on
+  hidden until you add the label you choose. Existing issues stay visible.
+
+Both options apply to one view. Roadmaps and other views of the same source keep
+their own settings. Versions of the app released before these options ignore them,
+so turn off any view that uses them before rolling back.
 
 ## Database Migrations
 

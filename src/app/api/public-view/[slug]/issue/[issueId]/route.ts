@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { signPublicFileLinks } from '@/lib/public-file-links';
 import { authorisePublicView } from '@/lib/public-view-auth';
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
-import { getActiveConnectionIdForOrg, getTokenForConnection } from '@/lib/linear-connection';
-import { supabaseAdmin } from '@/lib/supabase';
+import { resolveLinearToken } from '@/lib/linear-connection';
+import { hidePerson, hidePersonalText, loadPersonalDetails, type PersonalDetails } from '@/lib/personal-details';
+import { isIssueVisible, issueBelongsToView } from '@/lib/public-view-visibility';
 import type { PublicView } from '@/lib/supabase';
+import { linearEndpoint, linearFetch } from '@/lib/linear-endpoint';
 
-const LINEAR_API_URL = 'https://api.linear.app/graphql';
 const ISSUE_IDENTIFIER_PATTERN = /\b[A-Z][A-Z0-9]*-\d+\b/g;
 const MAX_REFERENCED_ISSUES = 100;
 
@@ -110,60 +110,11 @@ function extractReferencedIssueIdentifiers(
   return Array.from(identifiers);
 }
 
-function issueMatchesAllowedLabels(
-  view: PublicView,
-  labels: Array<{ id: string }>,
-): boolean {
-  if (!view.allowed_label_ids || view.allowed_label_ids.length === 0) {
-    return true;
-  }
-
-  const allowedLabels = new Set(view.allowed_label_ids);
-  return labels.some((label) => allowedLabels.has(label.id));
-}
-
-async function resolveLinearTokenForView(view: PublicView): Promise<string | null> {
-  if (view.linear_connection_id) {
-    return getTokenForConnection(view.linear_connection_id);
-  }
-
-  const connectionId = view.organisation_id
-    ? await getActiveConnectionIdForOrg(supabaseAdmin, view.organisation_id)
-    : null;
-  if (connectionId) {
-    await supabaseAdmin
-      .from('public_views')
-      .update({ linear_connection_id: connectionId })
-      .eq('id', view.id)
-      .is('linear_connection_id', null);
-
-    return getTokenForConnection(connectionId);
-  }
-
-  // Legacy fallback while older deployments still store the token on profiles
-  // and have not applied the organisation_linear_connections migration.
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', view.user_id)
-    .single();
-
-  if (!profile?.linear_api_token) return null;
-
-  try {
-    return await decryptAndRotateTokenIfNeeded(profile.linear_api_token, {
-      userId: view.user_id,
-      admin: supabaseAdmin,
-    });
-  } catch {
-    return null;
-  }
-}
-
 async function fetchReferencedIssues(
   apiToken: string,
   identifiers: string[],
   view: PublicView,
+  details: PersonalDetails | null,
 ): Promise<Record<string, ReferencedIssue>> {
   if (identifiers.length === 0) return {};
 
@@ -176,6 +127,7 @@ async function fetchReferencedIssues(
           title
           estimate
           url
+          createdAt
           team {
             id
           }
@@ -198,20 +150,13 @@ async function fetchReferencedIssues(
     }
   `;
 
-  const response = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: apiToken.trim(),
-    },
-    body: JSON.stringify({
+  const response = await linearFetch(apiToken, {
       query,
       variables: {
         issueIds: identifiers,
         first: identifiers.length,
       },
-    }),
-  });
+    });
 
   if (!response.ok) return {};
 
@@ -224,6 +169,7 @@ async function fetchReferencedIssues(
           title: string;
           estimate?: number;
           url: string;
+          createdAt: string;
           team?: { id: string } | null;
           project?: { id: string } | null;
           state: {
@@ -245,30 +191,15 @@ async function fetchReferencedIssues(
 
   const references: Record<string, ReferencedIssue> = {};
   for (const referencedIssue of result.data.issues.nodes) {
-    const issueBelongsToView = view.project_id
-      ? referencedIssue.project?.id === view.project_id
-      : view.team_id
-        ? referencedIssue.team?.id === view.team_id
-        : false;
-
-    if (!issueBelongsToView) continue;
-    if (view.excluded_issue_ids?.includes(referencedIssue.id)) continue;
-    if (view.excluded_issue_ids?.includes(referencedIssue.identifier)) continue;
-    if (
-      view.allowed_statuses &&
-      view.allowed_statuses.length > 0 &&
-      !view.allowed_statuses.includes(referencedIssue.state.name)
-    ) {
-      continue;
-    }
-    if (!issueMatchesAllowedLabels(view, referencedIssue.labels.nodes)) continue;
+    if (!issueBelongsToView(view, referencedIssue)) continue;
+    if (!isIssueVisible(view, { ...referencedIssue, labels: referencedIssue.labels.nodes })) continue;
 
     references[referencedIssue.identifier.toUpperCase()] = {
       id: referencedIssue.id,
       identifier: referencedIssue.identifier,
-      title: referencedIssue.title,
+      title: details ? hidePersonalText(referencedIssue.title, details) : referencedIssue.title,
       estimate: view.show_priorities !== false ? referencedIssue.estimate : undefined,
-      url: referencedIssue.url,
+      url: details ? '' : referencedIssue.url,
       state: referencedIssue.state,
     };
   }
@@ -305,7 +236,7 @@ export async function GET(
       );
     }
 
-    const decryptedToken = await resolveLinearTokenForView(viewData);
+    const decryptedToken = await resolveLinearToken(viewData, 'public_views');
     if (!decryptedToken) {
       return NextResponse.json(
         { error: 'Unable to load data - Linear API token not found' },
@@ -398,17 +329,10 @@ export async function GET(
       }
     `;
 
-    const response = await fetch(LINEAR_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: decryptedToken.trim(),
-      },
-      body: JSON.stringify({
+    const response = await linearFetch(decryptedToken, {
         query,
         variables: { issueId, includeComments, includeActivity },
-      }),
-    });
+      });
 
     if (!response.ok) {
       throw new Error(
@@ -511,33 +435,8 @@ export async function GET(
     }
 
     const issue = result.data.issue;
-    const issueBelongsToView = viewData.project_id
-      ? issue.project?.id === viewData.project_id
-      : viewData.team_id
-        ? issue.team?.id === viewData.team_id
-        : false;
-
-    if (!issueBelongsToView || viewData.excluded_issue_ids?.includes(issue.id)) {
-      return NextResponse.json(
-        { error: 'Issue not found' },
-        { status: 404 }
-      );
-    }
-
-    // Enforce the view's allowed_statuses filter. Matches the list route's
-    // behaviour: an issue outside the allowed set is not visible through
-    // this view at all.
-    if (
-      viewData.allowed_statuses &&
-      viewData.allowed_statuses.length > 0 &&
-      !viewData.allowed_statuses.includes(issue.state.name)
-    ) {
-      return NextResponse.json(
-        { error: 'Issue not found' },
-        { status: 404 }
-      );
-    }
-    if (!issueMatchesAllowedLabels(viewData, issue.labels.nodes)) {
+    // Same rule as the list: a visitor cannot open an issue the view does not show.
+    if (!issueBelongsToView(viewData, issue) || !isIssueVisible(viewData, { ...issue, labels: issue.labels.nodes })) {
       return NextResponse.json(
         { error: 'Issue not found' },
         { status: 404 }
@@ -549,6 +448,20 @@ export async function GET(
     const assigneesVisible = viewData.show_assignees !== false;
     const labelsVisible = viewData.show_labels !== false;
     const comments = issue.comments?.nodes ?? [];
+    const history = issue.history?.nodes ?? [];
+    const details = await loadPersonalDetails(decryptedToken, viewData, {
+      people: [
+        issue.assignee?.name,
+        ...comments.map((comment) => comment.user?.name),
+        ...history.flatMap((change) => [change.actor?.name, change.fromAssignee?.name, change.toAssignee?.name]),
+      ],
+      texts: [issue.description, ...comments.map((comment) => comment.body)],
+    });
+    const uploads = linearEndpoint(decryptedToken).uploads;
+    const showText = (text: string) =>
+      details ? hidePersonalText(text, details) : signPublicFileLinks(text, viewData, uploads);
+    const showPerson = <T extends { id?: string; name: string }>(person: T | null | undefined) =>
+      details ? hidePerson(person) : person ?? undefined;
 
     const referenceSourceMarkdown = [
       descriptionsVisible ? issue.description : undefined,
@@ -562,40 +475,42 @@ export async function GET(
           decryptedToken,
           extractReferencedIssueIdentifiers(referenceSourceMarkdown, issue.identifier),
           viewData,
+          details,
         )
       : {};
 
     const issueDetail: IssueDetail = {
       id: issue.id,
       identifier: issue.identifier,
-      title: issue.title,
-      description: descriptionsVisible && issue.description
-        ? signPublicFileLinks(issue.description, viewData)
-        : undefined,
+      title: details ? hidePersonalText(issue.title, details) : issue.title,
+      description: descriptionsVisible && issue.description ? showText(issue.description) : undefined,
       priority: prioritiesVisible ? issue.priority : 0,
       priorityLabel: prioritiesVisible ? issue.priorityLabel : 'No priority',
       estimate: prioritiesVisible ? issue.estimate : undefined,
-      url: issue.url,
+      url: details ? '' : issue.url,
       state: issue.state,
-      assignee: assigneesVisible ? issue.assignee : undefined,
-      labels: labelsVisible ? issue.labels.nodes : [],
+      assignee: assigneesVisible ? showPerson(issue.assignee) : undefined,
+      labels: labelsVisible
+        ? issue.labels.nodes.map((label) => details ? { ...label, name: hidePersonalText(label.name, details) } : label)
+        : [],
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
       comments: comments.map((comment) => ({
         ...comment,
-        body: signPublicFileLinks(comment.body, viewData),
+        user: showPerson(comment.user) ?? comment.user,
+        body: showText(comment.body),
       })),
-      history: (issue.history?.nodes ?? []).map((h) => ({
+      history: history.map((h) => ({
         id: h.id,
         createdAt: h.createdAt,
         fromState: h.fromState,
         toState: h.toState,
-        fromAssignee: assigneesVisible ? h.fromAssignee : undefined,
-        toAssignee: assigneesVisible ? h.toAssignee : undefined,
+        fromAssignee: assigneesVisible ? showPerson(h.fromAssignee) : undefined,
+        toAssignee: assigneesVisible ? showPerson(h.toAssignee) : undefined,
         fromPriority: prioritiesVisible ? h.fromPriority : undefined,
         toPriority: prioritiesVisible ? h.toPriority : undefined,
         user: h.actor
-          ? { name: h.actor.name, avatarUrl: h.actor.avatarUrl }
+          ? showPerson({ name: h.actor.name, avatarUrl: h.actor.avatarUrl })
           : undefined,
       })),
       referencedIssues,
@@ -610,8 +525,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error ? error.message : 'Unknown error occurred',
+        error: 'This issue could not be loaded. Please try again.',
       },
       { status: 500 }
     );

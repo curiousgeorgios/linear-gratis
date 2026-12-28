@@ -22,6 +22,7 @@ interface IssueCreationModalProps {
   apiToken?: string
   viewSlug?: string
   defaultStateName?: string
+  reviewsNewIssues?: boolean
 }
 
 interface IssueFormData {
@@ -133,7 +134,8 @@ export function IssueCreationModal({
   teamId,
   projectId,
   viewSlug,
-  defaultStateName
+  defaultStateName,
+  reviewsNewIssues,
 }: IssueCreationModalProps) {
   const [formData, setFormData] = useState<IssueFormData>({
     title: '',
@@ -795,12 +797,17 @@ export function IssueCreationModal({
 
             {/* Footer */}
             <div className="flex items-center justify-end gap-3 px-4 py-3 border-t" style={{ borderColor: 'lch(24.833 4.707 272)' }}>
+              {reviewsNewIssues && (
+                <p className="mr-auto text-xs text-muted-foreground">
+                  Your issue will be reviewed before it appears here.
+                </p>
+              )}
               <Button
                 type="submit"
                 disabled={!formData.title.trim() || isSubmitting}
                 className="bg-primary text-primary-foreground hover:bg-primary/90"
               >
-                {isSubmitting ? 'Creating...' : 'Create issue'}
+                {isSubmitting ? 'Creating...' : reviewsNewIssues ? 'Submit for review' : 'Create issue'}
               </Button>
             </div>
           </form>

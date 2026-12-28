@@ -15,6 +15,7 @@ import {
 } from '@/lib/public-view-issue-creation'
 import { publicFormSchema as submitSchema, type PublicFormValues as SubmitValues } from '@/lib/public-form-schema'
 import { defuseUploadLinks } from '@/lib/public-file-links'
+import { linearFetch } from '@/lib/linear-endpoint'
 
 type ParsedSubmitPayload = {
   values: SubmitValues
@@ -154,17 +155,10 @@ async function createLinearCustomerNeedForIssue(
   `
 
   try {
-    const response = await fetch('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: apiToken.trim(),
-      },
-      body: JSON.stringify({
+    const response = await linearFetch(apiToken, {
         query: mutation,
         variables: { input: customerNeedInput },
-      }),
-    })
+      })
 
     if (!response.ok) {
       return {

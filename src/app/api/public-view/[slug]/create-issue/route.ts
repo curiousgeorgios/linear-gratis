@@ -21,7 +21,6 @@ const MAX_ISSUE_CREATE_BODY_BYTES =
 const issueCreateSchema = z.object({
   title: z.string().trim().min(1).max(300),
   description: z.string().trim().max(10000).optional(),
-  labelIds: z.array(z.string().min(1).max(100)).max(20).optional().default([]),
 });
 
 type IssueCreateValues = z.infer<typeof issueCreateSchema>;
@@ -40,24 +39,6 @@ function isUploadedFile(value: FormDataEntryValue | null): value is File {
   return typeof File !== 'undefined' && value instanceof File && value.name.trim().length > 0;
 }
 
-function parseLabelIds(formData: FormData): string[] {
-  const jsonValue = getFormString(formData, 'labelIds');
-  if (jsonValue) {
-    try {
-      const parsed = JSON.parse(jsonValue) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.filter((labelId): labelId is string => typeof labelId === 'string');
-      }
-    } catch {
-      return [];
-    }
-  }
-
-  return formData
-    .getAll('labelId')
-    .filter((labelId): labelId is string => typeof labelId === 'string');
-}
-
 async function parseIssueCreatePayload(request: NextRequest): Promise<ParsedIssueCreatePayload> {
   const contentType = request.headers.get('content-type') || '';
 
@@ -71,7 +52,6 @@ async function parseIssueCreatePayload(request: NextRequest): Promise<ParsedIssu
       values: {
         title: getFormString(formData, 'title'),
         description: getFormString(formData, 'description'),
-        labelIds: parseLabelIds(formData),
       },
       attachmentFiles,
     };
@@ -172,7 +152,8 @@ export async function POST(
         issueData.description && defuseUploadLinks(issueData.description),
         uploadedAttachments,
       ),
-      labelIds: issueData.labelIds,
+      // Visitors cannot choose labels: one may publish issues on another view of the same source.
+      labelIds: [],
     });
 
     if (!result.ok) {

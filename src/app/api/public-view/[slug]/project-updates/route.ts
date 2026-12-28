@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseAdmin } from '@/lib/supabase'
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation'
+import { resolveLinearToken } from '@/lib/linear-connection'
 import { authorisePublicView } from '@/lib/public-view-auth'
 import { signPublicFileLinks } from '@/lib/public-file-links'
+import { linearEndpoint, linearFetch } from '@/lib/linear-endpoint'
+import { hidePerson, hidePersonalText, loadPersonalDetails } from '@/lib/personal-details'
 
 interface RouteContext {
   params: Promise<{
@@ -37,25 +38,13 @@ export async function GET(
       )
     }
 
-    // Get the user's Linear API token
-    const { data: profile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('linear_api_token')
-      .eq('id', view.user_id)
-      .single()
-
-    if (profileError || !profile?.linear_api_token) {
+    const decryptedToken = await resolveLinearToken(view, 'public_views')
+    if (!decryptedToken) {
       return NextResponse.json(
         { error: 'Linear API token not found' },
         { status: 500 }
       )
     }
-
-    // Decrypt the Linear API token
-    const decryptedToken = await decryptAndRotateTokenIfNeeded(
-      profile.linear_api_token,
-      { userId: view.user_id, admin: supabaseAdmin },
-    )
 
     // Fetch project updates from Linear
     const query = `
@@ -92,17 +81,10 @@ export async function GET(
       }
     `
 
-    const response = await fetch('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': decryptedToken.trim()
-      },
-      body: JSON.stringify({
+    const response = await linearFetch(decryptedToken, {
         query,
         variables: { projectId: view.project_id }
       })
-    })
 
     if (!response.ok) {
       const errorText = await response.text()
@@ -149,18 +131,29 @@ export async function GET(
       throw new Error(`GraphQL errors: ${result.errors.map(e => e.message).join(', ')}`)
     }
 
-    if (!result.data) {
+    if (!result.data?.project) {
       throw new Error('No data returned from Linear API')
     }
 
+    const { projectUpdates, ...project } = result.data.project
+    const updates = projectUpdates.nodes
+    const details = await loadPersonalDetails(decryptedToken, view, {
+      people: updates.flatMap((update) => [update.user?.name, update.user?.displayName]),
+      texts: updates.map((update) => update.body),
+    })
+    const uploads = linearEndpoint(decryptedToken).uploads
+    const showText = (text: string) =>
+      details ? hidePersonalText(text, details) : signPublicFileLinks(text, view, uploads)
+
     return NextResponse.json({
       success: true,
-      project: result.data.project,
-      updates: result.data.project.projectUpdates.nodes.map((update) => ({
+      project,
+      updates: updates.map((update) => ({
         ...update,
-        body: signPublicFileLinks(update.body, view),
+        user: details ? hidePerson(update.user) : update.user,
+        body: showText(update.body),
         diffMarkdown: update.diffMarkdown && !update.isDiffHidden
-          ? signPublicFileLinks(update.diffMarkdown, view)
+          ? showText(update.diffMarkdown)
           : undefined,
       }))
     })
@@ -170,7 +163,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'Project updates could not be loaded. Please try again.'
       },
       { status: 500 }
     )

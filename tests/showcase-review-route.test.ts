@@ -5,7 +5,7 @@ import { createWebhookSignature } from '../src/lib/webhook-signature';
 import { CYCLE_ID, ASSIGNEE_ID, TEAM_ID, integrationConfig } from './helpers/review-integration';
 import { issueCreationStubs } from './helpers/issue-creation-stubs';
 
-let view: { team_id: string; expires_at: string | null } | null = { team_id: TEAM_ID, expires_at: null };
+let view: { team_id: string; expires_at: string | null; review_issues_after?: string } | null = { team_id: TEAM_ID, expires_at: null };
 let token: string | null = 'test-token';
 const { mock } = require('bun:test') as { mock: { module: (path: string, factory: () => Record<string, unknown>) => void } };
 const query = {
@@ -42,6 +42,7 @@ function issue(cycleId: string | null = CYCLE_ID) {
     ] } },
     cycle: cycleId ? { id: cycleId } : null,
     assignee: { id: ASSIGNEE_ID }, state: { name: 'In Review' },
+    createdAt: '2026-01-01T00:00:00Z', labels: { nodes: [] as Array<{ id: string }> },
   };
 }
 
@@ -69,6 +70,16 @@ describe('signed showcase review endpoint', () => {
       assert.equal(result.state, 'Done');
       assert.equal(operations.length, 3);
     } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test('refuses an issue that is still waiting for review', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => { calls++; return Response.json({ data: { issue: issue() } }); }) as unknown as typeof fetch;
+    view = { team_id: TEAM_ID, expires_at: null, review_issues_after: '2025-12-01T00:00:00Z' };
+    try {
+      assert.equal((await POST(request('accept'), { params: Promise.resolve({ slug: 'demo' }) })).status, 404);
+      assert.equal(calls, 1);
+    } finally { globalThis.fetch = originalFetch; view = { team_id: TEAM_ID, expires_at: null }; }
   });
 
   test('does not mutate an issue outside configured cycle', async () => {

@@ -32,6 +32,7 @@ const query = {
 mock.module('@/lib/supabase', () => ({ supabaseAdmin: { from: () => query } }))
 mock.module('@/lib/public-view-issue-creation', () => ({ ...issueCreationStubs, resolveLinearTokenForPublicView: async () => 'test-token' }))
 mock.module('@/lib/linear-connection', () => ({
+  resolveLinearToken: async () => 'test-token',
   getTokenForConnection: async () => 'test-token',
   getActiveConnectionIdForOrg: async () => 'connection-1',
 }))

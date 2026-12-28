@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import type { PublicView } from '@/lib/supabase';
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
+import { resolveLinearToken } from '@/lib/linear-connection';
 import { fetchLinearIssues } from '@/lib/linear';
+import { loadPersonalDetails } from '@/lib/personal-details';
 import { redactPublicViewIssue } from '@/lib/public-redaction';
+import { isIssueVisible } from '@/lib/public-view-visibility';
 import {
   authorisePublicView,
   setPublicViewAccessCookie,
@@ -24,7 +26,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'This view could not be loaded. Please try again.'
       },
       { status: 500 }
     );
@@ -107,7 +109,7 @@ export async function POST(
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: 'This view could not be loaded. Please try again.'
       },
       { status: 500 }
     );
@@ -115,47 +117,33 @@ export async function POST(
 }
 
 async function respondWithViewPayload(view: PublicView): Promise<NextResponse> {
-  const { data: profileData, error: profileError } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', view.user_id)
-    .single();
-
-  if (profileError || !profileData?.linear_api_token) {
+  const decryptedToken = await resolveLinearToken(view, 'public_views');
+  if (!decryptedToken) {
     return NextResponse.json(
       { error: 'Unable to load data - Linear API token not found' },
       { status: 500 }
     );
   }
 
-  const decryptedToken = await decryptAndRotateTokenIfNeeded(
-    profileData.linear_api_token,
-    { userId: view.user_id, admin: supabaseAdmin },
-  );
-
   const issuesResult = await fetchLinearIssues(decryptedToken, {
     projectId: view.project_id || undefined,
     teamId: view.team_id || undefined,
-    statuses:
-      view.allowed_statuses?.length > 0 ? view.allowed_statuses : undefined,
-    labelIds:
-      view.allowed_label_ids?.length > 0 ? view.allowed_label_ids : undefined,
+    // Names to hide come from every issue, so narrow the list only when nothing is hidden.
+    ...(view.hide_personal_details ? {} : {
+      statuses: view.allowed_statuses?.length > 0 ? view.allowed_statuses : undefined,
+      labelIds: view.allowed_label_ids?.length > 0 ? view.allowed_label_ids : undefined,
+    }),
   });
 
   if (!issuesResult.success) {
     throw new Error(`Failed to fetch issues from Linear: ${issuesResult.error}`);
   }
 
-  // Strip out any issues the view owner has excluded. Filtering happens
-  // server-side so excluded IDs never leave the server.
-  const excludedIds = new Set<string>(view.excluded_issue_ids ?? []);
-  const visibleIssues =
-    excludedIds.size > 0
-      ? issuesResult.issues.filter((issue) => !excludedIds.has(issue.id))
-      : issuesResult.issues;
-  const redactedIssues = visibleIssues.map((issue) =>
-    redactPublicViewIssue(issue, view)
-  );
+  // Filtering happens server-side so hidden issues never leave the server.
+  const details = await loadPersonalDetails(decryptedToken, view, { issues: issuesResult.issues });
+  const redactedIssues = issuesResult.issues
+    .filter((issue) => isIssueVisible(view, issue))
+    .map((issue) => redactPublicViewIssue(issue, view, details));
 
   return NextResponse.json({
     success: true,
@@ -180,6 +168,7 @@ async function respondWithViewPayload(view: PublicView): Promise<NextResponse> {
       allowed_label_ids: view.allowed_label_ids ?? [],
       password_protected: view.password_protected,
       allow_issue_creation: view.allow_issue_creation,
+      reviews_new_issues: Boolean(view.review_issues_after),
       created_at: view.created_at,
     },
     issues: redactedIssues,

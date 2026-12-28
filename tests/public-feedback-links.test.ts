@@ -7,6 +7,7 @@ import { createWebhookSignature } from '../src/lib/webhook-signature'
 const { mock } = require('bun:test') as { mock: { module: (path: string, factory: () => Record<string, unknown>) => void } }
 
 const created: string[] = []
+const keys: Array<string | undefined> = []
 const openView = { id: 'view-1', slug: 'demo', is_active: true, expires_at: null, allow_issue_creation: true }
 let view: Record<string, unknown> | null = openView
 let token: string | null = 'test-token'
@@ -23,7 +24,8 @@ mock.module('@/lib/supabase', () => ({
 mock.module('@/lib/public-view-issue-creation', () => ({
   appendAttachmentMarkdown,
   resolveLinearTokenForPublicView: async () => token,
-  createIssueForPublicView: async (_token: string, _view: unknown, input: { description: string }) => {
+  createIssueForPublicView: async (_token: string, _view: unknown, input: { description: string; idempotencyKey?: string }) => {
+    keys.push(input.idempotencyKey)
     if (failCreate) return { ok: false, status: 502, error: 'Linear refused', details: 'nope' }
     created.push(input.description)
     return { ok: true, issue: { id: 'issue-1' } }
@@ -33,6 +35,7 @@ mock.module('@/lib/public-view-issue-creation', () => ({
 process.env.FEEDBACK_WEBHOOK_SECRET = 'test-feedback-secret'
 
 const { POST } = await import('../src/app/api/public-view/[slug]/feedback/route')
+const { collectPersonalDetails, hidePersonalText } = await import('../src/lib/personal-details')
 
 const LINK = '![x](https://uploads.linear.app/aaaa/bbbb)'
 
@@ -110,6 +113,24 @@ describe('feedback sent to Linear', () => {
     assert.match(created[0], /shot\.png \(annotation a1/)
   })
 
+  test('can be shown without its sender', async () => {
+    for (const [name, mention] of [['Wilhelmina Frost', 'Wilhelmina'], ['Ana de Souza', 'Souza']]) {
+      created.length = 0
+      await withLinearUploads(() => send({
+        reporter: { id: 'client-7', name, email: 'sender@example.test', role: 'principal' },
+        items: [{ comment: 'The save button is broken' }],
+        attachments: [attachment],
+      }))
+      assert.match(created[0], /client-7/)
+
+      const details = collectPersonalDetails([], created)
+      const shown = hidePersonalText(created[0], details)
+      assert.match(shown, /save button is broken/)
+      assert.doesNotMatch(shown, /Wilhelmina|Frost|Souza|client-7|principal|example\.test|Raw Payload|uploads\.linear/)
+      assert.equal(hidePersonalText(`${mention} rang again`, details), '[name hidden] rang again')
+    }
+  })
+
   test('reports upload and issue creation failures', async () => {
     const upload = await withLinearUploads(() => send({ attachments: [attachment] }), false)
     assert.equal(upload.status, 502)
@@ -150,6 +171,44 @@ describe('feedback sent to Linear', () => {
     delete process.env.FEEDBACK_WEBHOOK_SECRET
     assert.equal((await send({})).status, 503)
     process.env.FEEDBACK_WEBHOOK_SECRET = 'test-feedback-secret'
+  })
+
+  test('saves before confirming where a repeated delivery is safe', async () => {
+    process.env.LINEAR_API_ENDPOINTS = JSON.stringify([{ ids: ['view'], url: 'https://issues.example.org/graphql', token: 'custom-token' }])
+    token = 'custom-token'
+    try {
+      const uploads: Array<string | null> = []
+      const deliver = async (payload: Record<string, unknown>) => {
+        keys.length = 0
+        uploads.length = 0
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+          if (init?.method !== 'POST') return new Response(null, { status: 200 })
+          uploads.push(new Headers(init.headers).get('Idempotency-Key'))
+          return Response.json({ data: { fileUpload: { success: true, uploadFile: {
+            uploadUrl: 'https://issues.example.org/put', assetUrl: 'https://issues.example.org/files/1', headers: [],
+          } } } })
+        }) as typeof fetch
+        try {
+          const response = await send(payload, { sync: false })
+          assert.equal(response.status, 200)
+          assert.deepEqual((await response.json() as { issue: unknown }).issue, { id: 'issue-1' })
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+        return [...uploads, ...keys]
+      }
+      const payload = { items: [{ comment: 'One', attachments: [attachment] }, { comment: 'Two' }], attachments: [attachment, attachment] }
+      const first = await deliver(payload)
+
+      assert.equal(new Set(first).size, 5)
+      assert.ok(first.every((key) => /^[a-f0-9]{64}-[a-z0-9-]+$/.test(key ?? '')))
+      assert.deepEqual(await deliver(payload), first)
+      assert.notDeepEqual(await deliver({ ...payload, summary: 'Changed' }), first)
+    } finally {
+      token = 'test-token'
+      delete process.env.LINEAR_API_ENDPOINTS
+    }
   })
 
   test('still processes when background work is unavailable', async () => {

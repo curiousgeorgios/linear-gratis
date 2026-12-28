@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
-import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation';
+import { resolveLinearToken } from '@/lib/linear-connection';
 import { authorisePublicView } from '@/lib/public-view-auth';
+import { linearFetch } from '@/lib/linear-endpoint';
 
-const LINEAR_API_URL = 'https://api.linear.app/graphql';
 
 interface TriageState {
   id: string;
@@ -99,14 +98,7 @@ async function fetchLinearMetadata(
     throw new Error('Either teamId or projectId is required');
   }
 
-  const response = await fetch(LINEAR_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: apiToken.trim(),
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  const response = await linearFetch(apiToken, { query, variables });
 
   return response.json() as Promise<LinearMetadataResponse>;
 }
@@ -133,25 +125,13 @@ export async function GET(
       );
     }
 
-    // Get the user's Linear token
-    const { data: profileData, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('linear_api_token')
-      .eq('id', viewData.user_id)
-      .single();
-
-    if (profileError || !profileData?.linear_api_token) {
+    const decryptedToken = await resolveLinearToken(viewData, 'public_views');
+    if (!decryptedToken) {
       return NextResponse.json(
         { error: 'Unable to load metadata - Linear API token not found' },
         { status: 500 }
       );
     }
-
-    // Decrypt the token and fetch metadata directly from Linear
-    const decryptedToken = await decryptAndRotateTokenIfNeeded(
-      profileData.linear_api_token,
-      { userId: viewData.user_id, admin: supabaseAdmin },
-    );
 
     const data = await fetchLinearMetadata(decryptedToken, {
       teamId: viewData.team_id,

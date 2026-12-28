@@ -1,6 +1,6 @@
 # Schema tests
 
-These SQL files exercise the invariants introduced by migrations 019 through 023. They run as PostgreSQL scripts and are designed to be invoked against a database that already has all migrations applied (typically a local Supabase shadow database, never production).
+These SQL files exercise the invariants introduced by migrations 019 through 026. They run as PostgreSQL scripts and are designed to be invoked against a database that already has all migrations applied (typically a local Supabase shadow database, never production).
 
 Each test wraps itself in a transaction that `ROLLBACK`s on exit so the database is left clean. Failures `RAISE EXCEPTION` so any test failure aborts the whole script with a clear message.
 
@@ -33,6 +33,7 @@ supabase db reset --linked   # rebuilds shadow + applies all migrations
 | 021_user_id_created_by_sync.sql | 021 | user_id and created_by stay in sync on INSERT and UPDATE |
 | 022_same_org_connection_fk.sql | 022 | Composite FK rejects a resource pointing at another org's connection |
 | 023_cross_type_slug_uniqueness.sql | 023 | Inserting two resources of different types with the same slug fails |
+| 026_public_view_privacy.sql | 026 | Views show everything by default, "now" uses the database clock and visitors cannot read hidden names |
 
 ## What's deliberately not covered
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedLinearToken } from '@/lib/linear-auth';
+import { linearFetch } from '@/lib/linear-endpoint';
 
-const LINEAR_API_URL = 'https://api.linear.app/graphql';
 
 interface MetadataRequest {
   teamId?: string;
@@ -113,17 +113,10 @@ export async function POST(request: NextRequest) {
     }
 
 
-    const response = await fetch(LINEAR_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': linearToken,
-      },
-      body: JSON.stringify({
+    const response = await linearFetch(linearToken, {
         query,
         variables
-      }),
-    });
+      });
 
     interface TriageState {
       id: string;

@@ -17,6 +17,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { decryptToken, encryptToken, isLegacyCiphertext } from '@/lib/encryption'
 import { decryptAndRotateTokenIfNeeded } from '@/lib/encryption-rotation'
 import { isMissingSchemaError } from '@/lib/supabase-errors'
+import { configuredLinearToken, linearFetch } from '@/lib/linear-endpoint'
 
 export type LinearConnectionFailure = {
   ok: false
@@ -148,13 +149,8 @@ async function getLegacyProfileConnection(
   userId: string,
   organisationId: string | null,
 ): Promise<LinearConnectionResult> {
-  const { data: profile, error } = await supabaseAdmin
-    .from('profiles')
-    .select('linear_api_token')
-    .eq('id', userId)
-    .maybeSingle()
-
-  if (error || !profile?.linear_api_token) {
+  const linearToken = await getProfileToken(userId)
+  if (!linearToken) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -164,28 +160,62 @@ async function getLegacyProfileConnection(
     }
   }
 
-  try {
-    const linearToken = await decryptAndRotateTokenIfNeeded(profile.linear_api_token, {
-      userId,
-      admin: supabaseAdmin,
-    })
+  return {
+    ok: true,
+    userId,
+    organisationId: organisationId ?? '',
+    connectionId: '',
+    linearToken,
+  }
+}
 
-    return {
-      ok: true,
-      userId,
-      organisationId: organisationId ?? '',
-      connectionId: '',
-      linearToken,
-    }
+async function getProfileToken(userId: string): Promise<string | null> {
+  const configured = configuredLinearToken(userId)
+  if (configured) return configured
+
+  const { data: profile, error } = await supabaseAdmin
+    .from('profiles')
+    .select('linear_api_token')
+    .eq('id', userId)
+    .maybeSingle()
+  if (error || !profile?.linear_api_token) return null
+
+  try {
+    return await decryptAndRotateTokenIfNeeded(profile.linear_api_token, { userId, admin: supabaseAdmin })
   } catch {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: 'Linear API token could not be decrypted' },
-        { status: 500 },
-      ),
+    return null
+  }
+}
+
+/**
+ * Resolve the token for a public view, form or roadmap. Uses the resource's
+ * own connection, then its organisation's, then the creator's profile token
+ * for resources that predate connections. A connection found through the
+ * organisation is saved on the resource when `table` is given.
+ */
+export async function resolveLinearToken(
+  resource: {
+    id?: string
+    user_id?: string | null
+    organisation_id?: string | null
+    linear_connection_id?: string | null
+  },
+  table?: 'public_views' | 'customer_request_forms',
+): Promise<string | null> {
+  let connectionId = resource.linear_connection_id ?? null
+  if (!connectionId && resource.organisation_id) {
+    connectionId = await getActiveConnectionIdForOrg(supabaseAdmin, resource.organisation_id)
+    if (connectionId && table && resource.id) {
+      await supabaseAdmin
+        .from(table)
+        .update({ linear_connection_id: connectionId })
+        .eq('id', resource.id)
+        .is('linear_connection_id', null)
     }
   }
+
+  const token = connectionId ? await getTokenForConnection(connectionId) : null
+  return token ?? (resource.user_id ? getProfileToken(resource.user_id) : null)
 }
 
 /**
@@ -228,6 +258,9 @@ export async function getActiveConnectionIdForOrg(
 export async function getTokenForConnection(
   connectionId: string,
 ): Promise<string | null> {
+  const configured = configuredLinearToken(connectionId)
+  if (configured) return configured
+
   const { data: connection, error } = await supabaseAdmin
     .from('organisation_linear_connections')
     .select('id, linear_api_token, linear_workspace_id')
@@ -281,14 +314,7 @@ async function discoverWorkspaceIdIfMissing(
     }
   }`
 
-  const response = await fetch('https://api.linear.app/graphql', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: token.trim(),
-    },
-    body: JSON.stringify({ query }),
-  })
+  const response = await linearFetch(token, { query })
 
   if (!response.ok) return
 
