@@ -1,14 +1,27 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":approveMajorUpdates",
+    "group:allNonMajor",
+    "schedule:weekly"
   ],
+  "timezone": "Australia/Sydney",
+  "minimumReleaseAge": "7 days",
+  "prConcurrentLimit": 3,
   "automerge": false,
   "bun": {
     "enabled": true
   },
   "npm": {
     "enabled": false
+  },
+  "vulnerabilityAlerts": {
+    "groupName": null,
+    "minimumReleaseAge": "0 days",
+    "schedule": [
+      "at any time"
+    ]
   },
   "packageRules": [
     {
@@ -18,6 +31,14 @@
         "eslint-config-next"
       ],
       "allowedVersions": ">=16.2.3 <16.3.0"
+    },
+    {
+      "description": "Stay on the Node major this project runs.",
+      "matchPackageNames": [
+        "node",
+        "actions/node-versions"
+      ],
+      "allowedVersions": ">=26 <27"
     }
   ]
 }
